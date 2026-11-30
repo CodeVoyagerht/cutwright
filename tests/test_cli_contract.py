@@ -357,6 +357,24 @@ class InitNameTest(unittest.TestCase):
         self.assertEqual(data["name"], "film2")
 
 
+class ProgressLineTest(unittest.TestCase):
+    """渲染进度那一行：切 40 个镜头要好几分钟，得让人知道在跑、还剩多久。"""
+
+    def test_first_shot_has_no_eta(self):
+        line = cli._progress_line(1, 7, "clip01.mp4", 3.0)
+        self.assertIn("[1/7]", line)
+        self.assertIn("已用 0:03.00", line)
+        self.assertNotIn("剩约", line, "第一镜的速度没有参考价值")
+
+    def test_eta_appears_from_the_second_shot(self):
+        line = cli._progress_line(2, 8, "clip02.mp4", 6.0)
+        self.assertIn("剩约", line)
+        self.assertIn("0:18.00", line)          # 6s / 2 镜 × 还剩 6 镜
+
+    def test_last_shot_has_no_eta(self):
+        self.assertNotIn("剩约", cli._progress_line(7, 7, "clip07.mp4", 12.0))
+
+
 ROTATED_OVERFLOW = {
     "name": "rotated-overflow",
     "canvas": {"width": 540, "height": 960},

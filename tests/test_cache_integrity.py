@@ -358,3 +358,20 @@ class BuildSummaryTest(unittest.TestCase):
         self.assertEqual(code, 0, out[-800:])
         self.assertIn("清掉残留 1", out)
         self.assertFalse(os.path.exists(stale))
+
+    def test_progress_is_reported_per_clip(self) -> None:
+        """切三镜要报三次进度，而不是憋到结束才说一句话。"""
+        shotlist = os.path.join(self.root, "three.json")
+        shots = [
+            {"act": "a", "shot": f"0{i}", "file": "a.mp4",
+             "src_start": 0.4 * i, "src_dur": 0.4, "tl_start": 0.4 * i}
+            for i in range(3)
+        ]
+        _write_shotlist(shotlist, self.materials, shots, self.bgm)
+        code, out = _run_cli(["build", shotlist, "-o", self.out_dir])
+
+        self.assertEqual(code, 0, out[-800:])
+        for i in range(1, 4):
+            self.assertIn(f"[{i}/3]", out)
+        self.assertIn("已用", out)
+        self.assertIn("剩约", out)          # 三镜足够给出一次估算

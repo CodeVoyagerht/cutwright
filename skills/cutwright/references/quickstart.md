@@ -52,6 +52,13 @@ python -m cutwright build examples/demo/shotlist.json -o out/demo --fast
 ```
 
 - 跑的是「预览档」：切片 `veryfast` / 成片 `veryfast`，码率更低；
+- 每切完一镜打一行进度，长片时能看出还剩几分钟：
+
+  ```text
+    ✓ [1/7] clip04.mp4 · 已用 0:01.32
+    ✓ [2/7] clip01.mp4 · 已用 0:01.39 · 剩约 0:03.48
+  ```
+
 - 结尾一定会提醒一句「这是快速预览，要交付就同一条命令去掉 `--fast`」；
 - 这一版**不是成片**，只用来确认：第三镜长不长、转场卡不卡在鼓点上。
 

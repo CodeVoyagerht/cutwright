@@ -18,6 +18,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from typing import Any, Dict, List, Optional
 
 from . import __version__, config, demo, media, planner, qc
@@ -48,6 +49,32 @@ def _hms(seconds: float) -> str:
     h, rem = divmod(total, 3600)
     m, s = divmod(rem, 60)
     return f"{int(h)}:{int(m):02d}:{s:05.2f}" if h else f"{int(m)}:{s:05.2f}"
+
+
+def _progress_line(done: int, total: int, name: str, elapsed: float) -> str:
+    """一行渲染进度：切到第几镜、已经用了多久、照这个速度还剩多久。
+
+    切 40 个镜头要好几分钟，这段时间里以前只有一个「开始构建」——用户不知道
+    是卡住了还是在跑。剩多久只在切完两镜之后才给（第一镜的速度没什么参考价值）。
+    """
+    bits = [f"  ✓ [{done}/{total}] {name}", f"已用 {_hms(elapsed)}"]
+    if done >= 2 and total > done:
+        eta = max(0.0, elapsed / done * (total - done))
+        bits.append(f"剩约 {_hms(eta)}")
+    return " · ".join(bits)
+
+
+def _watch_progress(total: int):
+    """给后端用的 ``on_progress`` 回调：每切完一镜就往 stderr 打一行。"""
+    start = time.monotonic()
+    state = {"done": 0}
+
+    def callback(_index: Optional[int], _total: int, name: str) -> None:
+        state["done"] += 1
+        elapsed = time.monotonic() - start
+        _err(_progress_line(state["done"], max(total, state["done"]), name, elapsed))
+
+    return callback
 
 
 def _mark(check: Any) -> str:
@@ -294,6 +321,9 @@ def cmd_build(args: argparse.Namespace) -> int:
         options["preview"] = True
     if args.dry_run:
         options["dry_run"] = True
+    if not args.json and not args.dry_run:
+        # 人读模式下每切完一镜报一行；--json 时闭嘴，免得把日志混进管道。
+        options["on_progress"] = _watch_progress(len(tl.clips))
     backend = get_backend(args.backend, options=options)
 
     if not backend.available() and not args.dry_run:

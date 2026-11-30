@@ -28,8 +28,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ... import planner
-from ...schema import (AudioSegment, Canvas, Shotlist, TextSegment, TextStyle,
-                       VideoSegment)
+from ...schema import (AudioSegment, Canvas, ImageOverlay, Shotlist, TextSegment,
+                       TextStyle, VideoSegment)
 from . import crypto as jycrypto
 
 __all__ = ["DraftError", "DraftRead", "read_draft", "read_content"]
@@ -56,6 +56,8 @@ class DraftRead:
     videos: List[Dict[str, Any]] = field(default_factory=list)
     texts: List[Dict[str, Any]] = field(default_factory=list)
     audios: List[Dict[str, Any]] = field(default_factory=list)
+    # 副视频轨上的图片段：分镜表里正好有个 image_overlays 装得下，别当成「画中画」丢掉。
+    overlays: List[Dict[str, Any]] = field(default_factory=list)
     encrypted: bool = False
     warnings: List[str] = field(default_factory=list)
     # 「读得懂但不还原」的东西各有多少：转场 / 特效 / 关键帧 …
@@ -65,7 +67,7 @@ class DraftRead:
     @property
     def duration(self) -> float:
         end = 0.0
-        for item in self.videos + self.texts + self.audios:
+        for item in self.videos + self.texts + self.audios + self.overlays:
             end = max(end, item["tl_start"] + item["tl_dur"])
         return round(end, 3)
 
@@ -77,7 +79,7 @@ class DraftRead:
 
     def missing_files(self) -> List[str]:
         """素材还在不在。换了机器之后这份清单通常不是空的。"""
-        return [item["file"] for item in self.videos + self.audios
+        return [item["file"] for item in self.videos + self.audios + self.overlays
                 if not os.path.exists(item["file"])]
 
     def to_shotlist(self, *, name: Optional[str] = None) -> Shotlist:
@@ -94,10 +96,14 @@ class DraftRead:
                                tl_dur=item["tl_dur"], src_start=item["src_start"],
                                kind=item.get("kind", "music"))
                   for item in self.audios]
+        overlays = [ImageOverlay(file=item["file"], tl_start=item["tl_start"],
+                                 tl_dur=item["tl_dur"])
+                    for item in self.overlays]
         shotlist = Shotlist(name=name or self.name, material_dir="",
                             asset_dir="", canvas=canvas,
                             fps=self.fps, video_segments=videos,
                             text_segments=texts, audio_segments=audios,
+                            image_overlays=overlays,
                             styles=styles, base_dir=self.path)
         return shotlist
 
@@ -187,9 +193,18 @@ def read_content(content: Dict[str, Any], *, path: str = "") -> DraftRead:
             material = _lookup(segment, roots)
             if (kind == "video" and material is not None
                     and not _is_main_track(track, main_track)):
-                # 画中画/副视频轨：分镜表一条主轨表达不了同时出现的两个画面，
-                # 混进来只会变成「镜头重叠」，build 会直接拒绝。
-                pip_count += 1
+                # 副视频轨：分镜表一条主轨表达不了「同时出现的两个画面」，
+                # 但图片段装得进 image_overlays ——我们自己的叠加层就是这么写的，
+                # 不认它等于自己的产物自己读不回来。
+                item = _video_item(segment, material)
+                if item.get("photo"):
+                    draft.overlays.append({
+                        "file": item["file"],
+                        "tl_start": item["tl_start"],
+                        "tl_dur": item["tl_dur"],
+                    })
+                else:
+                    pip_count += 1
                 continue
             if kind == "video" and material is not None:
                 item = _video_item(segment, material)
@@ -206,7 +221,7 @@ def read_content(content: Dict[str, Any], *, path: str = "") -> DraftRead:
             elif kind == "audio" and material is not None:
                 draft.audios.append(_audio_item(segment, material))
 
-    for group in (draft.videos, draft.texts, draft.audios):
+    for group in (draft.videos, draft.texts, draft.audios, draft.overlays):
         for item in group:
             if item.get("file"):
                 item["file"] = _resolve_media(item["file"], path)
@@ -214,9 +229,13 @@ def read_content(content: Dict[str, Any], *, path: str = "") -> DraftRead:
     draft.videos.sort(key=lambda item: (item["tl_start"], item["file"]))
     draft.texts.sort(key=lambda item: item["tl_start"])
     draft.audios.sort(key=lambda item: item["tl_start"])
+    draft.overlays.sort(key=lambda item: item["tl_start"])
 
+    if draft.overlays:
+        draft.warnings.append("草稿里有 %d 个图片叠加层（副视频轨），已读成 image_overlays"
+                              "——重建时按静态图片铺在同样的时间段" % len(draft.overlays))
     if pip_count:
-        draft.warnings.append("草稿里有 %d 段画中画/副视频轨，分镜表只表达主视频轨"
+        draft.warnings.append("草稿里有 %d 段画中画/副视频轨（视频素材），分镜表只表达主视频轨"
                               "——这些画面不会读回来（要保留就导出成片再剪）" % pip_count)
         draft.lost["画中画段"] = pip_count
     if image_count:

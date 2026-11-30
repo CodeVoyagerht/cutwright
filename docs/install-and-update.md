@@ -67,19 +67,18 @@ python skills/cutwright/scripts/install.py --target all  # 一间间装
 ## 四、装 DSH 预设「剪匠」
 
 ```bash
-# Windows
-xcopy /E /I /Y preset "%USERPROFILE%\.dsh\.agent-presets\cutwright"
-
-# macOS / Linux
-cp -r preset ~/.dsh/.agent-presets/cutwright
+python skills/cutwright/scripts/install.py --target preset
 ```
+
+它会把 `preset/` 复制到每个已存在的 `~/.dsh/profiles/*/agent-presets/cutwright`，
+并在 `~/.dsh/.agent-presets/cutwright` 补一个入口（软链，失败就退回复制）。
+**目录名由脚本固定成 `cutwright`**（= 预设 id），不用人记。
 
 然后**重启 DSH**，新建会话时在预设选择器里选「剪匠」。
 
-两个硬要求：
+一个硬要求：先装完技能再开预设，否则 persona 里那句「用 `skill` 加载 cutwright」指向空气。
 
-- 目录名必须是 `cutwright`（= 预设 id），改了名字选择器认不出；
-- 先装完技能再开预设，否则 persona 里那句「用 `skill` 加载 cutwright」指向空气。
+`--force` 会覆盖旧预设；目标目录里没有 `preset.yml` / `agent.cordis.yml` 时拒绝覆盖（不删别人的目录）。
 
 ---
 
@@ -113,11 +112,8 @@ python skills/cutwright/scripts/install.py --target all --force   # 覆盖旧的
 里面刚好有个同名项目，也不会被一条命令删掉。真要把那种目录清掉，加 `--force-any`
 （名字已经说明它危险，先自己确认一遍）。
 
-预设更新同样要重新复制一遍，然后重启 DSH——**预设只在启动时读一次**：
-
-```bash
-xcopy /E /I /Y preset "%USERPROFILE%\.dsh\.agent-presets\cutwright"
-```
+`--target all` 也包含预设：装完重启 DSH——**预设只在启动时读一次**。
+只要预设不想要技能时用 `--target preset --force`。
 
 ### 不想每次都 `--force`？用软链
 

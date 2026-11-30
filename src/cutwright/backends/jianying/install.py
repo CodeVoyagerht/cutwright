@@ -1013,7 +1013,8 @@ def install_draft(build_dir: str, *, drafts_root: str, name: str,
     if exists and not known:
         errors.append("草稿库里已有同名草稿 %r，但它不是本工具安装的，拒绝覆盖" % name)
     if exists and known and not allow_overwrite:
-        errors.append("草稿 %r 已存在（本工具安装过），要覆盖请显式允许覆盖" % name)
+        errors.append("草稿 %r 已存在（本工具安装过），要覆盖请显式允许覆盖："
+                      "加 --opt overwrite=true（或先 uninstall 那个草稿）" % name)
 
     index_path = find_index_path(drafts_root) if update_index else None
     if update_index and not index_path:

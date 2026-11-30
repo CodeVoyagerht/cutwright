@@ -13,8 +13,8 @@ import unittest
 
 from cutwright.backends.jianying import draft as jy_draft
 from cutwright.backends.jianying.reader import DraftError, read_content, read_draft
-from cutwright.schema import (AudioSegment, Canvas, Shotlist, TextSegment,
-                              VideoSegment)
+from cutwright.schema import (AudioSegment, Canvas, ImageOverlay, Shotlist,
+                              TextSegment, VideoSegment)
 from cutwright.timeline import Timeline
 
 from . import tmpdir
@@ -371,6 +371,40 @@ class PictureInPictureTest(unittest.TestCase):
         self.assertEqual(draft.lost.get("画中画段"), 1)
         self.assertNotIn("这些读进来了但不还原", joined,
                          "画中画是整段没读进来，别再被算成「读进来了但不还原」")
+        self.assertEqual(draft.overlays, [], "视频素材的副轨装不进 image_overlays")
+
+
+class OverlayRoundTripTest(unittest.TestCase):
+    """自己写出去的图片叠加层，要能自己读回来。
+
+    实测踩过：overlay 写成 flag=2 副视频轨，reader 把所有非主轨整段丢弃，
+    回读的 image_overlays 是 0——自己的产物自己读不回来。
+    """
+
+    def content(self):
+        shotlist = _shotlist()
+        shotlist.image_overlays = [
+            ImageOverlay(file="C:/cutwright-tests/materials/frame.png",
+                         tl_start=1.0, tl_dur=2.0),
+        ]
+        return jy_draft.build_content(Timeline.from_shotlist(shotlist))
+
+    def test_image_overlay_survives_round_trip(self):
+        draft = read_content(self.content())
+        self.assertEqual(len(draft.overlays), 1)
+        self.assertTrue(draft.overlays[0]["file"].replace("\\", "/")
+                        .endswith("frame.png"))
+        self.assertAlmostEqual(draft.overlays[0]["tl_start"], 1.0, places=3)
+        self.assertAlmostEqual(draft.overlays[0]["tl_dur"], 2.0, places=3)
+        shotlist = draft.to_shotlist()
+        self.assertEqual(len(shotlist.image_overlays), 1)
+        self.assertAlmostEqual(shotlist.image_overlays[0].tl_dur, 2.0, places=3)
+
+    def test_overlay_is_announced_not_counted_lost(self):
+        draft = read_content(self.content())
+        joined = " ".join(draft.warnings)
+        self.assertIn("图片叠加层", joined)
+        self.assertNotIn("画中画段", draft.lost)
 
     def test_shotlist_has_no_overlap_warning(self):
         from cutwright.schema import validate

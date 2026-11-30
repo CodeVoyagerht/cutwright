@@ -142,6 +142,28 @@ class EnvHintTest(unittest.TestCase):
         self.assertEqual(cap.tier, capabilities.TIER_NATIVE)
         self.assertEqual(cap.model, "declared-model")
 
+    def test_missing_key_names_the_variable(self):
+        """配了视觉模型却缺 key 时，要说清缺哪个环境变量。
+
+        实测踩过：只报「外部视觉 没配」，用户得自己去翻文档才想起是哪个变量没设。
+        """
+        with tmpdir("cap-missing-key") as tmp:
+            models_path = os.path.join(tmp, "models.json")
+            cfg = models.ModelsConfig()
+            cfg.add(models.Provider(name="demo",
+                                    base_url="https://api.example.com/v1",
+                                    api_key_env="CUTWRIGHT_TEST_MISSING_KEY",
+                                    vision_model="demo-vl"), activate=True)
+            models.save(cfg, models_path)
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("CUTWRIGHT_TEST_MISSING_KEY", None)
+                cap = capabilities.resolve(
+                    models_path=models_path,
+                    state_path_override=os.path.join(tmp, "agent.json"))
+        self.assertEqual(cap.tier, capabilities.TIER_BLIND)
+        joined = " ".join(cap.notes)
+        self.assertIn("CUTWRIGHT_TEST_MISSING_KEY", joined)
+
 
 class LocalToolsTest(unittest.TestCase):
     def test_four_local_capabilities_are_boolean(self):

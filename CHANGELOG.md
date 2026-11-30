@@ -5,6 +5,24 @@
 
 ## [Unreleased]
 
+### 修复
+
+- `skills/cutwright/scripts/verify.py` 找仓库根少算了一层（`REPO` 指到 `skills/`，
+  于是去找 `skills/src`）：按 `SKILL.md` 让它验收时报「找不到 cutwright」。现在往上数三层。
+- 自己写出去的图片叠加层读不回来：overlay 写成 `flag=2` 副视频轨，而读草稿时把所有
+  非主轨整段丢弃，回读的 `image_overlays` 是 0。现在副轨上的**图片段**读成
+  `image_overlays`，只有**视频**副轨才记进 `lost["画中画段"]`。
+- `cutwright init 片场` 生成的分镜表名写死 `demo`，成片落在 `out/demo.mp4`；
+  按目录名去 `片场/out/片场.mp4` 找只会看到「成片不存在」。现在名字默认取目录名。
+- `cutwright capability` 在「配了视觉模型但没 key」时只说「没配」；现在点名缺哪个
+  环境变量（`demo（设 DEMO_KEY）`）。
+- 剪映后端重装已存在的草稿时只说「要覆盖请显式允许覆盖」，不给出旗标；现在直接写
+  `--opt overwrite=true`。
+- `skills/cutwright/scripts/install.py` 新增 `--target preset`（`--target all` 也含它）：
+  一条命令把 `preset/` 装进 `~/.dsh/profiles/*/agent-presets/cutwright` 并补
+  `~/.dsh/.agent-presets/cutwright` 入口，目录名由代码固定成预设 id；覆盖前先确认
+  目标里是 `preset.yml` + `agent.cordis.yml`，不像就拒绝。
+
 ### 新增
 
 - **能力档位：先摸清「手里有什么牌」**（`cutwright capability`）。同样的技能，配一个能看

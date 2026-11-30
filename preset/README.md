@@ -10,21 +10,29 @@ preset/
 
 ## 安装
 
-DSH 的用户预设目录是 `~/.dsh/.agent-presets/`。把本目录整个复制进去：
+DSH 的用户预设目录是 `~/.dsh/profiles/<profile>/agent-presets/`。一条命令装好
+（目录名由脚本固定成 `cutwright`，不用手抄）：
+
+```bash
+python skills/cutwright/scripts/install.py --target preset
+python skills/cutwright/scripts/install.py --target preset --force   # 更新时
+```
+
+手动装也行，但目录名必须是 `cutwright`：
 
 ```bash
 # Windows
-xcopy /E /I preset "%USERPROFILE%\.dsh\.agent-presets\cutwright"
+xcopy /E /I preset "%USERPROFILE%\.dsh\profiles\desktop\agent-presets\cutwright"
 # macOS / Linux
-cp -r preset ~/.dsh/.agent-presets/cutwright
+cp -r preset ~/.dsh/profiles/desktop/agent-presets/cutwright
 ```
 
 然后**重启 DSH**，新建会话时在预设选择器里选「剪匠」。
 
 ⚠️ 目录名必须是 `cutwright`（= 预设 id），改名会导致选择器里认不出。
 
-⚠️ 更新时也要重新复制一遍（预设只在 DSH 启动时读一次），
-Windows 记得带 `/Y` 覆盖：`xcopy /E /I /Y preset "%USERPROFILE%\.dsh\.agent-presets\cutwright"`。
+⚠️ 更新时也要重新跑一遍（预设只在 DSH 启动时读一次）：
+`python skills/cutwright/scripts/install.py --target preset --force`。
 完整流程见 [docs/install-and-update.md](../docs/install-and-update.md)。
 
 ## 先装技能，再开预设

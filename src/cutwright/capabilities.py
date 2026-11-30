@@ -196,6 +196,24 @@ def _vision_provider(models_path: Optional[str]) -> models.Provider:
     return candidates[0]
 
 
+def _missing_key_hint(models_path: Optional[str]) -> str:
+    """配了视觉模型却没有 key 的提供方。
+
+    只说「外部视觉 没配」会让人去翻文档；说清缺哪个环境变量，下一步就一步。
+    """
+    try:
+        cfg = models.load(models_path)
+    except models.ModelsError:
+        return ""
+    missing = []
+    for provider in cfg.providers.values():
+        if not provider.vision_model or provider.key():
+            continue
+        where = provider.api_key_env or "api_key"
+        missing.append("%s（设 %s）" % (provider.name, where))
+    return "、".join(missing)
+
+
 def resolve(model: str = "", native_vision: Optional[bool] = None, *,
             models_path: Optional[str] = None,
             state_path_override: Optional[str] = None,
@@ -231,6 +249,10 @@ def resolve(model: str = "", native_vision: Optional[bool] = None, *,
     if native_vision is None and not provider.name:
         notes.append("还没声明过模型能力（`cutwright capability --vision native|none --save`），"
                      "也没有配视觉模型——按看不见处理。")
+        missing = _missing_key_hint(models_path)
+        if missing:
+            notes.append("已经配了视觉模型，但还没有 key：%s——设好环境变量再跑一次，"
+                         "或用 `cutwright models add …` 补上。" % missing)
     if provider.name:
         notes.append("外部视觉: %s / %s" % (provider.name, provider.vision_model))
     return Capability(

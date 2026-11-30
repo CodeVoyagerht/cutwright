@@ -20,7 +20,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(os.path.dirname(HERE))
+# skills/cutwright/scripts → skills/cutwright → skills → 仓库根。
+# 少算一层会去找 skills/src，本仓库自己验收时会报「找不到 cutwright」。
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 
 
 def _cli_base():

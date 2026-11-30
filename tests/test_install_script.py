@@ -25,6 +25,74 @@ def _load_install():
 
 install = _load_install()
 
+VERIFY = os.path.join(REPO, "skills", "cutwright", "scripts", "verify.py")
+
+
+def _load_verify():
+    spec = importlib.util.spec_from_file_location("cutwright_verify", VERIFY)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)          # type: ignore[union-attr]
+    return module
+
+
+class PresetInstallTest(unittest.TestCase):
+    """预设也要能一条命令装好，而且目录名由代码保证等于预设 id。
+
+    实测踩过：文档让人手抄 preset/ 到 profiles/desktop/agent-presets/，
+    目录名写错一个字母，DSH 里就看不到这个预设，还很难查。
+    """
+
+    def _home(self, scratch: str) -> str:
+        home = os.path.join(scratch, "home")
+        os.makedirs(os.path.join(home, ".dsh", "profiles", "desktop",
+                                 "agent-presets"), exist_ok=True)
+        return home
+
+    def test_installs_preset_and_entry_point(self):
+        with tmpdir("preset") as scratch:
+            home = self._home(scratch)
+            lines = install._install_preset(home, dry=False, force=False)
+            dest = os.path.join(home, ".dsh", "profiles", "desktop",
+                                "agent-presets", "cutwright")
+            self.assertTrue(os.path.isfile(os.path.join(dest, "preset.yml")))
+            self.assertTrue(os.path.isfile(os.path.join(dest, "agent.cordis.yml")))
+            entry = os.path.join(home, ".dsh", ".agent-presets", "cutwright")
+            self.assertTrue(os.path.exists(entry), "入口目录也要有")
+            self.assertTrue(any("已复制" in line for line in lines))
+
+    def test_second_run_skips(self):
+        with tmpdir("preset-again") as scratch:
+            home = self._home(scratch)
+            install._install_preset(home, dry=False, force=False)
+            lines = install._install_preset(home, dry=False, force=False)
+            self.assertTrue(any("跳过（已存在）" in line for line in lines))
+
+    def test_refuses_to_overwrite_a_foreign_directory(self):
+        with tmpdir("preset-foreign") as scratch:
+            home = self._home(scratch)
+            dest = os.path.join(home, ".dsh", "profiles", "desktop",
+                                "agent-presets", "cutwright")
+            os.makedirs(dest)
+            with open(os.path.join(dest, "mine.txt"), "w", encoding="utf-8") as fh:
+                fh.write("not a preset")
+            lines = install._install_preset(home, dry=False, force=True)
+            self.assertTrue(any("拒绝覆盖" in line for line in lines))
+            self.assertTrue(os.path.isfile(os.path.join(dest, "mine.txt")),
+                            "不是预设的目录不该被删")
+
+
+class VerifyRepoTargetTest(unittest.TestCase):
+    """verify.py 要从 skills/cutwright/scripts 往上数三层才是仓库根。
+
+    实测踩过：只数两层，于是去找 skills/src，本仓库自己验收时报
+    「找不到 cutwright」——而 SKILL.md 正好让 agent 用它验收。
+    """
+
+    def test_repo_points_at_the_checkout(self):
+        verify = _load_verify()
+        self.assertEqual(os.path.normcase(verify.REPO), os.path.normcase(REPO))
+        self.assertTrue(os.path.isdir(os.path.join(verify.REPO, "src", "cutwright")))
+
 
 class IdentifySkillTest(unittest.TestCase):
     def test_real_skill_dir_is_recognised(self):

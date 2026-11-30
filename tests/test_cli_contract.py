@@ -337,3 +337,21 @@ class TestDryRunWithoutTools(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InitNameTest(unittest.TestCase):
+    """init 生成的分镜表名要跟目录走。
+
+    实测踩过：``init film2`` 生成 ``name="demo"``，成片落 ``out\\demo.mp4``；
+    用户按 ``film2\\out\\film2.mp4`` 去找，qc 只会说「成片不存在」。
+    """
+
+    def test_name_defaults_to_directory(self):
+        with tmpdir("init-name") as tmp:
+            target = os.path.join(tmp, "film2")
+            with redirect_stdout(io.StringIO()):
+                code = cli.main(["init", target])
+            self.assertEqual(code, 0)
+            with open(os.path.join(target, "shotlist.json"), encoding="utf-8") as fh:
+                data = json.load(fh)
+        self.assertEqual(data["name"], "film2")

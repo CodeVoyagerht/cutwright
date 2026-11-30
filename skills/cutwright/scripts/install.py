@@ -24,6 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(HERE)          # .../skills/cutwright
 SKILL_NAME = os.path.basename(SKILL_DIR)
+PRESET_ID = "cutwright"     # 预设目录名必须等于这个 id，由代码兜住
 HOME = os.path.expanduser("~")
 
 # (键, 说明, 目标父目录)。同一份技能可能被多处读，重复装不冲突。
@@ -87,10 +88,84 @@ def _install_one(dest_root: str, *, link: bool, dry: bool,
     return f"已复制: {dest}"
 
 
+def _preset_dirs(home: str) -> list:
+    """DSH 的 agent-presets 目录：每个 profile 一份，装之前先看有没有。"""
+    base = os.path.join(home, ".dsh", "profiles")
+    if not os.path.isdir(base):
+        return []
+    found = []
+    for name in sorted(os.listdir(base)):
+        candidate = os.path.join(base, name, "agent-presets")
+        if os.path.isdir(candidate):
+            found.append(candidate)
+    return found
+
+
+def _preset_ok(path: str) -> bool:
+    """目录看起来是不是「剪匠」预设：两个文件都在，preset.yml 里有 name。"""
+    yml = os.path.join(path, "preset.yml")
+    cordis = os.path.join(path, "agent.cordis.yml")
+    if not (os.path.isfile(yml) and os.path.isfile(cordis)):
+        return False
+    try:
+        with open(yml, encoding="utf-8") as handle:
+            return re.search(r"^name:\s*\S+", handle.read(4096), re.M) is not None
+    except OSError:
+        return False
+
+
+def _install_preset(home: str, *, dry: bool, force: bool) -> list:
+    """把 preset/ 装成 DSH 的 agent-preset，并补一个 .agent-presets 入口。
+
+    DSH 读的是 ``~/.dsh/profiles/<profile>/agent-presets/<id>``，而
+    ``~/.dsh/.agent-presets/<id>`` 是给人看/给旧路径用的入口——两边都要有，
+    否则「装好了但没有这个预设」会很难查。目录名必须等于预设 id，这里
+    由代码决定，不靠人记。
+    """
+    repo = os.path.dirname(os.path.dirname(SKILL_DIR))
+    source = os.path.join(repo, "preset")
+    if not _preset_ok(source):
+        return ["跳过预设: 没找到 %s（要先在仓库里跑）" % source]
+
+    lines = []
+    targets = _preset_dirs(home)
+    if not targets:
+        lines.append("跳过预设: %s 下没有 profiles/*/agent-presets" % os.path.join(home, ".dsh"))
+    for root in targets:
+        dest = os.path.join(root, PRESET_ID)
+        if os.path.exists(dest):
+            if not force:
+                lines.append("跳过（已存在）: %s" % dest)
+                continue
+            if not dry:
+                if not _preset_ok(dest):
+                    lines.append("拒绝覆盖: %s（里面不像「剪匠」预设，先自己看一眼）" % dest)
+                    continue
+                shutil.rmtree(dest)
+        if dry:
+            lines.append("会写入: %s" % dest)
+            continue
+        shutil.copytree(source, dest)
+        lines.append("已复制: %s" % dest)
+
+    entry = os.path.join(home, ".dsh", ".agent-presets", PRESET_ID)
+    if not os.path.exists(entry) and targets and not dry:
+        os.makedirs(os.path.dirname(entry), exist_ok=True)
+        try:
+            os.symlink(os.path.join(targets[0], PRESET_ID), entry,
+                       target_is_directory=True)
+            lines.append("已链接: %s → %s" % (entry, os.path.join(targets[0], PRESET_ID)))
+        except OSError:
+            shutil.copytree(source, entry)
+            lines.append("已复制（软链不可用）: %s" % entry)
+    return lines
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="安装 cutwright 技能")
     ap.add_argument("--target", default="all",
-                    help="all | " + " | ".join(k for k, _, _ in TARGETS) + " | dir")
+                    help="all | " + " | ".join(k for k, _, _ in TARGETS)
+                         + " | preset（DSH 预设） | dir")
     ap.add_argument("--dir", help="--target dir 时的父目录")
     ap.add_argument("--link", action="store_true", help="用软链代替复制")
     ap.add_argument("--force", action="store_true", help="覆盖已存在的安装")
@@ -108,6 +183,8 @@ def main(argv=None) -> int:
             print("--target dir 需要同时给 --dir", file=sys.stderr)
             return 2
         roots = [("custom", "自定义目录", os.path.abspath(args.dir))]
+    elif args.target == "preset":
+        roots = []
     elif args.target == "all":
         roots = TARGETS
     else:
@@ -122,6 +199,11 @@ def main(argv=None) -> int:
         print(f"\n{label}")
         print("  " + _install_one(root, link=args.link, dry=args.dry_run,
                                   force=args.force, force_any=args.force_any))
+        count += 1
+    if args.target in ("all", "preset"):
+        print("\nDSH 预设「剪匠」")
+        for line in _install_preset(HOME, dry=args.dry_run, force=args.force):
+            print("  " + line)
         count += 1
     print(f"\n{count} 个位置处理完毕"
           + ("（dry-run，未真正写入）" if args.dry_run else "") + "。")

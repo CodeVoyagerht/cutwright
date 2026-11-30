@@ -391,11 +391,14 @@ _EXAMPLE_FILES = ("shotlist.json", "README.md")
 def cmd_init(args: argparse.Namespace) -> int:
     target = os.path.abspath(args.dir)
     os.makedirs(target, exist_ok=True)
+    # 名字默认跟着目录走：init 片场 生成 片场.mp4，不叫 demo.mp4——
+    # 否则用户按目录名去 out\ 里找成片，只会看到「成片不存在」。
+    name = args.name or os.path.basename(os.path.normpath(target)) or "demo"
     material_dir = os.path.abspath(args.materials or os.path.join(target, "materials"))
     os.makedirs(material_dir, exist_ok=True)
 
     sl = Shotlist.from_dict({
-        "name": args.name,
+        "name": name,
         "material_dir": material_dir,
         # 画框 PNG 与配乐跟视频放同一个目录，否则 validate --check-files 会
         # 报 E041/E051——素材目录分不分家是使用者的选择，默认不分。
@@ -900,7 +903,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("init", "生成一份可用的示例分镜表", cmd_init)
     sp.add_argument("dir", help="生成到哪个目录")
-    sp.add_argument("--name", default="demo", help="分镜表名（默认 demo）")
+    sp.add_argument("--name", help="分镜表名（默认取目录名：init 片场 → 片场）")
     sp.add_argument("--materials", help="素材目录（默认 <dir>/materials）")
     sp.add_argument("--with-media", action="store_true",
                     help="连素材一起合成（需要 ffmpeg；生成后可以直接 build）")

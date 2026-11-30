@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -636,6 +637,77 @@ def estimate_text_block(text: str, style: TextStyle,
     return lines, lines * line_h + pad * 2
 
 
+def estimate_text_width(text: str, style: TextStyle, canvas: "Canvas") -> float:
+    """估算一段文字折行后整块的宽度（像素），口径同 :func:`estimate_text_block`。
+
+    中文等宽，按「最长一行几个字 × 字高」算；英文会偏保守（真实更窄），
+    所以不会漏报。旋转之后这块还会再变大，见 :func:`rotated_extent`。
+    """
+    body = (text or "").strip()
+    if not body or style.invisible:
+        return 0.0
+    height = float(style.font_height_px or 0.0)
+    if height <= 0:
+        return 0.0
+    per_line = _chars_per_line(style, canvas.width)
+    if per_line <= 0:
+        return 0.0
+    longest = min(len(body), per_line)
+    pad = max(0.0, float(style.stroke_width_px or 0.0)) + 4.0
+    return longest * height + pad * 2
+
+
+def rotated_extent(block_w: float, block_h: float,
+                   rotation_deg: float) -> Tuple[float, float]:
+    """旋转后占的外接矩形。``text._paste_block`` 用的是 ``expand=True``，
+    块转过之后确实会变大——45° 时外接框约为原来的 1.41 倍。"""
+    angle = math.radians(abs(float(rotation_deg or 0.0)))
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    return (block_w * cos_a + block_h * sin_a,
+            block_w * sin_a + block_h * cos_a)
+
+
+def text_block_overflow(text: str, style: TextStyle,
+                        canvas: "Canvas") -> Tuple[int, float, float, float, float, float, float]:
+    """一段文字按当前样式贴上去，四边各会被裁掉多少像素。
+
+    返回 ``(行数, 块宽, 块高, 上切, 下切, 左切, 右切)``，全部按**旋转后**的
+    外接框算——旋转是 ``expand=True`` 的，不先转再算就会漏掉越界。
+    行数为 0 表示这段文字不用检查（空的、不可见的、或字号没给）。
+    """
+    lines, block_h = estimate_text_block(text, style, canvas)
+    if not lines:
+        return 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    block_w = estimate_text_width(text, style, canvas)
+
+    # 先按 text._paste_block 的规则定位未旋转的块，再绕块心转到外接框。
+    if style.center_ratio_y is not None:
+        top = canvas.height * float(style.center_ratio_y) - block_h / 2.0
+    elif style.bottom_margin_px is not None:
+        top = canvas.height - float(style.bottom_margin_px) - block_h
+    else:
+        top = (canvas.height - block_h) / 2.0
+    align = (style.align or "center").strip().lower()
+    if align in ("left", "start"):
+        left = 0.0
+    elif align in ("right", "end"):
+        left = canvas.width - block_w
+    else:
+        left = (canvas.width - block_w) / 2.0
+
+    center_x = left + block_w / 2.0
+    center_y = top + block_h / 2.0
+    extent_w, extent_h = rotated_extent(block_w, block_h, style.rotation_deg or 0.0)
+    left = center_x - extent_w / 2.0
+    top = center_y - extent_h / 2.0
+
+    above = max(0.0, -top)
+    below = max(0.0, top + extent_h - canvas.height)
+    left_cut = max(0.0, -left)
+    right_cut = max(0.0, left + extent_w - canvas.width)
+    return lines, extent_w, extent_h, above, below, left_cut, right_cut
+
+
 def text_vertical_overflow(block_h: float, style: TextStyle,
                            canvas_h: int) -> tuple[float, float]:
     """按 ``text._paste_block`` 的定位规则，算上下各被切掉多少像素。
@@ -748,28 +820,43 @@ def validate(shotlist: Shotlist, check_files: bool = False) -> List[Issue]:
                 warn("W034", f"起始 {seg.tl_start:.3f}s 已在成片末尾（{derived:.3f}s）之后，永远不会显示", where)
 
             # 文字放不放得下，是纯算术，不需要先渲一遍。渲染器遇到放不下的块
-            # 会直接裁掉上下两头（``text._composite_clipped``），屏幕上看着
+            # 会直接裁掉越界的边（``text._composite_clipped``），屏幕上看着
             # 像「字被切了」，但日志、体检、退出码全是绿的——所以在这里先算。
+            # 注意要按**旋转后**的外接框算：花字斜着放时块会变大，只算正着的
+            # 那块就会漏掉左右两侧的切字。
             style = shotlist.styles.get(seg.style) or TextStyle()
-            lines, block_h = estimate_text_block(seg.text, style, shotlist.canvas)
+            (lines, block_w, block_h,
+             above, below, left_cut, right_cut) = text_block_overflow(
+                seg.text, style, shotlist.canvas)
             if lines:
-                above, below = text_vertical_overflow(block_h, style, shotlist.canvas.height)
-                if above + below > 1.0:
-                    cut = []
-                    if above > 1.0:
-                        cut.append(f"上边切掉 {above:.0f}px")
-                    if below > 1.0:
-                        cut.append(f"下边切掉 {below:.0f}px")
+                cuts = []
+                if above > 1.0:
+                    cuts.append(f"上边切掉 {above:.0f}px")
+                if below > 1.0:
+                    cuts.append(f"下边切掉 {below:.0f}px")
+                if left_cut > 1.0:
+                    cuts.append(f"左边切掉 {left_cut:.0f}px")
+                if right_cut > 1.0:
+                    cuts.append(f"右边切掉 {right_cut:.0f}px")
+                if cuts:
+                    ratio = min(shotlist.canvas.height / block_h,
+                                shotlist.canvas.width / block_w)
                     fit_font = max(8, int(float(style.font_height_px) *
-                                          shotlist.canvas.height / block_h * 0.92))
+                                          min(1.0, ratio) * 0.92))
+                    rotation = float(style.rotation_deg or 0.0)
+                    rot_note = (f"（旋转 {rotation:g}° 后外接框 "
+                                f"{block_w:.0f}×{block_h:.0f}px）"
+                                if abs(rotation) > 1e-6 else "")
                     err("E062",
-                        f"这段文字折行后约 {lines} 行、{block_h:.0f}px 高，"
-                        f"按当前的垂直位置会被{'、'.join(cut)}"
-                        f"（画布高 {shotlist.canvas.height}px）。"
+                        f"这段文字折行后约 {lines} 行、{block_w:.0f}×{block_h:.0f}px{rot_note}，"
+                        f"按当前的定位会被{'、'.join(cuts)}"
+                        f"（画布 {shotlist.canvas.width}×{shotlist.canvas.height}px）。"
                         f"把 font_height_px 调到 {fit_font}px 左右，"
-                        f"或者调 bottom_margin_px / center_ratio_y、"
+                        f"或者调 bottom_margin_px / center_ratio_y / rotation_deg、"
                         f"设 max_chars_per_line、拆成两条", where)
                 elif block_h > shotlist.canvas.height * 0.88:
+                    # 只按高度判：横向是折行兜着的——字多了会换行、不会横向溢出。
+                    # 横向真的越界只可能来自旋转，那是「已经被切」，归 E062。
                     warn("W050",
                          f"这段文字折行后约 {lines} 行、{block_h:.0f}px 高，"
                          f"占掉画布 {block_h / shotlist.canvas.height * 100:.0f}% 的高度"

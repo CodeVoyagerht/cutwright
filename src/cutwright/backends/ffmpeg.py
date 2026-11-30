@@ -221,6 +221,7 @@ class FFmpegBackend(Backend):
                 "segments_reused": getattr(self, "_segments_reused", 0),
                 "segments_stale": getattr(self, "_segments_stale", 0),
                 "segments_deduped": getattr(self, "_segments_deduped", 0),
+                "segments_leftover": getattr(self, "_segments_leftover", 0),
             },
             warnings=warnings,
         )
@@ -285,6 +286,13 @@ class FFmpegBackend(Backend):
         """
         total = len(timeline.clips)
         use_cache = bool(self.options.get("cache", True))
+        # 上次被 Ctrl+C / 杀进程打断时，``*.part.mp4`` 会留在 _build 里：
+        # 它不是缓存（名字不同，永远不会被复用），只会一直占着磁盘。
+        # 在本进程开始切之前扫一遍，顺便报个数——静默留垃圾也是种 bug。
+        self._segments_leftover = self._sweep_leftovers(build_dir)
+        if self._segments_leftover:
+            self._note(f"清掉 {self._segments_leftover} 个上次中断留下的临时切片"
+                       f"（*.part.mp4）")
         plans: List[Tuple[int, Optional[TimelineClip], float, str]] = _segment_plans(
             timeline, build_dir, width, height, fps, self.options)
         gap_total = sum(item[2] for item in plans if item[1] is None)
@@ -428,6 +436,34 @@ class FFmpegBackend(Backend):
         if raw is None or raw == "":
             return True
         return str(raw).strip().lower() not in ("0", "false", "no", "off")
+
+    def _sweep_leftovers(self, build_dir: str) -> int:
+        """清掉上次中断留下的 ``*.part.*``，返回清掉几个。
+
+        ``_run_atomic`` 会把自己的临时文件收拾干净，但进程被直接杀掉时来不及——
+        那些文件名字与缓存不同、永远不会被复用，只会一直占磁盘。只清 30 分钟前的：
+        另一个 cutwright 进程可能正在写同目录的临时文件，删掉「刚创建 2 秒」的
+        那个会让它的编码失败。
+        """
+        if not os.path.isdir(build_dir):
+            return 0
+        cutoff = time.time() - _LEFTOVER_AGE_S
+        removed = 0
+        try:
+            names = os.listdir(build_dir)
+        except OSError:
+            return 0
+        for name in names:
+            if ".part." not in name:
+                continue
+            path = os.path.join(build_dir, name)
+            try:
+                if os.path.isfile(path) and os.path.getmtime(path) < cutoff:
+                    os.remove(path)
+                    removed += 1
+            except OSError:
+                continue
+        return removed
 
     def _jobs(self, pending: int) -> int:
         """并行路数：选项优先，否则按 CPU 与待切数量取小的那个。"""
@@ -1166,6 +1202,11 @@ def _part_path(path: str) -> str:
     """临时文件名。保留 ``.mp4`` 后缀——ffmpeg 靠后缀选封装器。"""
     base, ext = os.path.splitext(path)
     return f"{base}.part{ext or '.mp4'}"
+
+
+# 残留临时文件多久算「上一次留下的」：同一条片子被并行跑两次时，另一个进程
+# 可能正在写同目录的 .part 文件，太短会把人家正在写的删掉。
+_LEFTOVER_AGE_S = 1800
 
 
 def _segment_plans(timeline: Timeline, build_dir: str, width: int, height: int,

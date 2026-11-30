@@ -198,6 +198,46 @@ class TestSchema(unittest.TestCase):
         self.assertEqual(len(issues), 1)
         self.assertIn("上边切掉", issues[0].message)
 
+    def test_rotated_text_that_runs_off_the_side_is_an_error(self):
+        """花字斜着放：块转过之后变宽，左右两侧会被画布切掉。
+
+        旋转是 ``expand=True`` 的，外接框比正着放时大——只算正着的那块
+        （只有上下越界才报）就会漏掉这种「左右被削」。
+        """
+        doc = _mini_shotlist(
+            canvas={"width": 540, "height": 960},
+            text_segments=[{"text": "字" * 30, "tl_start": 0.2, "tl_dur": 1.8,
+                            "style": "caption"}],
+            styles={"caption": {"font_height_px": 60, "rotation_deg": 30}},
+        )
+        issues = [i for i in validate(doc) if i.code == "E062"]
+        self.assertEqual(len(issues), 1)
+        message = issues[0].message
+        self.assertIn("右边切掉", message)
+        self.assertIn("旋转 30°", message)
+
+    def test_rotated_text_that_fits_is_fine(self):
+        """同样的旋转角度、短一点的字，就不该拦。"""
+        doc = _mini_shotlist(
+            canvas={"width": 540, "height": 960},
+            text_segments=[{"text": "开园了", "tl_start": 0.2, "tl_dur": 1.8,
+                            "style": "caption"}],
+            styles={"caption": {"font_height_px": 60, "rotation_deg": 30}},
+        )
+        codes = {i.code for i in validate(doc)}
+        self.assertNotIn("E062", codes)
+
+    def test_rotated_extent_is_the_bounding_box(self):
+        """旋转 45° 的外接框：两条边都变成 (w+h)/√2。"""
+        from cutwright.schema import rotated_extent
+
+        width, height = rotated_extent(100.0, 40.0, 45.0)
+        expected = (100.0 + 40.0) * (2 ** 0.5) / 2
+        self.assertAlmostEqual(width, expected, places=3)
+        self.assertAlmostEqual(height, expected, places=3)
+        # 不转就一点不变
+        self.assertEqual(rotated_extent(100.0, 40.0, 0.0), (100.0, 40.0))
+
 
 class TestTimeline(unittest.TestCase):
     def test_sequential_tl_start(self):

@@ -247,3 +247,50 @@ class CacheIntegrityTest(unittest.TestCase):
         self.assertIn("av_duration_match", checks)
         self.assertFalse(checks["av_duration_match"].ok, checks["av_duration_match"].detail)
         self.assertTrue(any(issue.code == "Q102" for issue in report.issues))
+
+
+class SweepAndJobsTest(unittest.TestCase):
+    """不依赖 ffmpeg 的两条边界：中断残留的清理、并行路数的上限。"""
+
+    def test_sweep_removes_only_old_part_files(self) -> None:
+        """上次被打断留下的 ``*.part.mp4`` 要清掉；刚创建的那个不能动
+        （另一个 cutwright 进程可能正在写它）。"""
+        import time
+
+        from cutwright.backends.ffmpeg import FFmpegBackend, _LEFTOVER_AGE_S
+
+        with tmpdir("sweep") as build_dir:
+            old = os.path.join(build_dir, "seg_aaaa.part.mp4")
+            fresh = os.path.join(build_dir, "seg_bbbb.part.mp4")
+            keep = os.path.join(build_dir, "seg_cccc.mp4")
+            for path in (old, fresh, keep):
+                with open(path, "wb") as handle:
+                    handle.write(b"0123456789")
+            stale = time.time() - _LEFTOVER_AGE_S - 60
+            os.utime(old, (stale, stale))
+
+            backend = FFmpegBackend(paths=config.Paths(ffmpeg=None, ffprobe=None))
+            removed = backend._sweep_leftovers(build_dir)
+
+            self.assertEqual(removed, 1)
+            self.assertFalse(os.path.exists(old))
+            self.assertTrue(os.path.exists(fresh), "刚创建的临时文件不能删")
+            self.assertTrue(os.path.exists(keep), "缓存切片不是临时文件")
+
+    def test_sweep_on_missing_dir_is_harmless(self) -> None:
+        from cutwright.backends.ffmpeg import FFmpegBackend
+
+        backend = FFmpegBackend(paths=config.Paths(ffmpeg=None, ffprobe=None))
+        self.assertEqual(backend._sweep_leftovers(os.path.join(".tmp", "nope")), 0)
+
+    def test_jobs_never_exceeds_the_work(self) -> None:
+        """``--jobs 8`` 但只有 1 镜：开 8 路只会空转，必须夹到 1。"""
+        from cutwright.backends.ffmpeg import FFmpegBackend
+
+        backend = FFmpegBackend(paths=config.Paths(ffmpeg=None, ffprobe=None),
+                                options={"jobs": "8"})
+        self.assertEqual(backend._jobs(1), 1)
+        self.assertEqual(backend._jobs(3), 3)
+        self.assertEqual(backend._jobs(0), 1)
+        backend.options = {"jobs": "64"}
+        self.assertEqual(backend._jobs(10), 10)

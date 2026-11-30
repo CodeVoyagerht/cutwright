@@ -82,6 +82,20 @@ codec h264 / 1080x1920 / 30 fps / 13.800 s / aac 48000 Hz 双声道 / 636,967 �
 5.5–6.0s   -91.0 dB
 ```
 
+**旁白（`kind: "vo"`）**：一个无声镜头（3s）＋一段 1 秒的 `kind: "vo"` 音频。
+修前成片**根本没有音轨**（`audio: False`，`qc` 的 `has_audio` 判失败），因为混音只收
+`kind == "music"`；而 `audio_exists` 只看文件在不在盘上，照样报「1 条音频都在盘上」。
+修后：
+
+```
+audio: True
+0–1s     mean_volume -25.6 dB   ← 旁白响着
+1.5–2.5s -91.0 dB               ← 旁白只有 1 秒，后面是静音
+```
+
+`kind: "sfx"` 走同一条路：按自己的 `gain_db` 叠加，不循环、不进 ducking 侧链
+（被环境声压下去的该是配乐，不是台词本身）。
+
 ## 4. 成片体检（`qc`）——24 项全过
 
 ```
@@ -193,7 +207,7 @@ cutwright build real-11-13.json -o out
 
 ```
 python -m unittest discover -s tests -t .
-Ran 331 tests in 62.015s
+Ran 336 tests in 64.244s
 OK (skipped=2)
 ```
 

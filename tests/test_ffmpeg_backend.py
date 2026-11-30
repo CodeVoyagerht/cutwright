@@ -759,6 +759,33 @@ class FFmpegBuildTest(unittest.TestCase):
         self.assertGreater(loud, -45.0, "配乐该在第 1 秒后响起来：%.1f dB" % loud)
         self.assertLess(quiet, -60.0, "第 1 秒之前不该有配乐：%.1f dB" % quiet)
 
+    def test_voiceover_audio_is_mixed_not_dropped(self):
+        """``kind="vo"`` 的音频段必须混进成片，不能被静默丢掉。
+
+        以前混音只收 ``kind == "music"``：旁白/音效整段消失，成片连音轨都没有，
+        而 ``qc`` 的 ``audio_exists`` 只看文件在不在盘上，照样报「音频都在」。
+        """
+        timeline = Timeline.from_shotlist(Shotlist.from_dict({
+            "name": "vo_audio",
+            "canvas": {"width": CANVAS[0], "height": CANVAS[1]},
+            "fps": FPS,
+            "video_segments": [{"file": self.clips[2], "src_start": 0.0,
+                                "src_dur": CLIP_SECONDS, "tl_start": 0.0}],
+            "audio_segments": [{"file": self.music, "tl_start": 0.0,
+                                "tl_dur": 1.0, "kind": "vo", "gain_db": 0.0}],
+        }))
+        out_dir = os.path.join(self.scratch, "out_vo_audio")
+        result = FFmpegBackend(paths=self.paths,
+                               options={"keep_temp": True, "loudness": False,
+                                        "duck": False}).build(timeline, out_dir)
+        self.assertTrue(result.ok, msg=result.error)
+        self.assertTrue(result.data.get("audio"), "有音频段，成片却说没有音轨")
+        film = result.artifacts[0]
+        heard = _window_volume(film, 0.1, 0.6, self.paths)
+        tail = _window_volume(film, CLIP_SECONDS - 0.5, 0.3, self.paths)
+        self.assertGreater(heard, -45.0, "旁白该响起来：%.1f dB" % heard)
+        self.assertLess(tail, -60.0, "旁白只有 1 秒，后面该是静音：%.1f dB" % tail)
+
     # -- 配乐给人声让路（ducking） ----------------------------------------- #
     def _duck_film(self, name: str, **options):
         raw = {

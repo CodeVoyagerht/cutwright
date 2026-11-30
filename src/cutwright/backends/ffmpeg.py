@@ -215,7 +215,8 @@ class FFmpegBackend(Backend):
                 "texts": len(texts),
                 "overlays": len(overlays),
                 "ambient": bool(ambient),
-                "audio": bool(ambient or self._music_items(timeline)),
+                "audio": bool(ambient or self._music_items(timeline)
+                              or self._voice_items(timeline)),
                 "preview": bool(self.options.get("preview", False)),
                 "segments_reused": getattr(self, "_segments_reused", 0),
                 "segments_stale": getattr(self, "_segments_stale", 0),
@@ -758,6 +759,7 @@ class FFmpegBackend(Backend):
 
         audio_graph: List[str] = []
         music_pads: List[str] = []
+        voice_pads: List[str] = []
         ambient_src: Optional[str] = None
 
         # 环境声是「主音轨」：amix 的 duration=first 以它为总长度，画面有多长
@@ -782,40 +784,60 @@ class FFmpegBackend(Backend):
             music_pads.append(f"[{pad}]")
             index += 1
 
+        # 旁白 / 音效：不是配乐，所以不循环，也不进 ducking 的侧链——
+        # 被环境声压下去的该是 BGM，不是台词本身。
+        for item in self._voice_items(timeline):
+            start = max(0.0, float(item.tl_start))
+            dur = max(0.04, float(item.tl_dur))
+            src_in = max(0.0, float(item.src_in))
+            if not os.path.isfile(item.source):
+                warnings.append(f"音频 #{item.index} 文件不存在，已跳过: {item.source}")
+                continue
+            cmd.extend(["-ss", _f(src_in), "-t", _f(dur), "-i", item.source])
+            pad = f"v{index}"
+            audio_graph.append(self._music_graph(index, pad, item, start, dur,
+                                                 loop=False))
+            voice_pads.append(f"[{pad}]")
+            index += 1
+
         # 配乐链要先声明：下面的混音图会引用这些 [mN] 标签。
         graph.extend(audio_graph)
 
         mix_out = "[aout]"
-        mixed = bool(ambient_src) or bool(music_pads)
-        if ambient_src and music_pads and self._duck_enabled():
-            # 人声盖住配乐：环境声当侧链，BGM 在被压的那几秒自己让路。
-            # 固定 0.30 音量做不到这件事——它只能让配乐整体偏小。
-            graph.append(f"[{ambient_src}]asplit=2[amb0][amb1]")
-            if len(music_pads) == 1:
-                graph.append(f"{music_pads[0]}anull[mus0]")
+        mixed = bool(ambient_src) or bool(music_pads) or bool(voice_pads)
+        if mixed:
+            pads: List[str] = []
+            if ambient_src and music_pads and self._duck_enabled():
+                # 人声盖住配乐：环境声当侧链，BGM 在被压的那几秒自己让路。
+                # 固定 0.30 音量做不到这件事——它只能让配乐整体偏小。
+                graph.append(f"[{ambient_src}]asplit=2[amb0][amb1]")
+                graph.append(self._merge_pads(music_pads, "mus0"))
+                graph.append(
+                    f"[mus0][amb1]sidechaincompress="
+                    f"threshold={_f(self._duck_threshold())}"
+                    f":ratio={_f(self._duck_ratio())}"
+                    ":attack=20:release=350[mus1]")
+                pads.extend(["[amb0]", "[mus1]"])
             else:
-                graph.append("".join(music_pads)
-                             + f"amix=inputs={len(music_pads)}:duration=first"
-                               ":normalize=0[mus0]")
-            graph.append(
-                f"[mus0][amb1]sidechaincompress="
-                f"threshold={_f(self._duck_threshold())}"
-                f":ratio={_f(self._duck_ratio())}"
-                ":attack=20:release=350[mus1]")
-            graph.append("[amb0][mus1]amix=inputs=2:duration=first:normalize=0[aout]")
-        elif mixed:
-            pads = ([f"[{ambient_src}]"] if ambient_src else []) + music_pads
+                if ambient_src:
+                    pads.append(f"[{ambient_src}]")
+                if music_pads:
+                    graph.append(self._merge_pads(music_pads, "mus0"))
+                    pads.append("[mus0]")
+            if voice_pads:
+                graph.append(self._merge_pads(voice_pads, "oth0"))
+                pads.append("[oth0]")
             if len(pads) == 1:
                 graph.append(f"{pads[0]}anull[aout]")
             else:
                 graph.append("".join(pads)
-                             + f"amix=inputs={len(pads)}:duration=first:normalize=0"
-                             + "[aout]")
+                             + f"amix=inputs={len(pads)}:duration=first"
+                               ":normalize=0[aout]")
 
         if mixed:
             target = self._loudness_target()
             if target is not None:
-                quiet = self._quiet_lufs(ambient, music_pads)
+                quiet = self._quiet_lufs(ambient, list(music_pads) + list(voice_pads))
                 if quiet is not None:
                     # 整片几乎没有声音时 loudnorm 会把底噪一路拉上来（实测 -65 LUFS
                     # 的片子被拉到 -14，等于把电流声放大 50 dB）。宁可保持原样。
@@ -997,6 +1019,22 @@ class FFmpegBackend(Backend):
     # -- 小工具 ------------------------------------------------------------ #
     def _music_items(self, timeline: Timeline) -> List[TimelineAudio]:
         return [item for item in timeline.audios if item.kind == "music"]
+
+    def _voice_items(self, timeline: Timeline) -> List[TimelineAudio]:
+        """旁白与音效（``kind`` 不是 ``music`` 的音频段）。
+
+        schema 允许 ``music`` / ``sfx`` / ``vo`` 三种，混音却只认 ``music`` 的话，
+        剩下两种会被**静默丢弃**：成片没有音轨，而 ``qc`` 的 ``audio_exists``
+        只检查文件在不在盘上，照样报「音频都在」。所以这里一并收进来。
+        """
+        return [item for item in timeline.audios if item.kind != "music"]
+
+    def _merge_pads(self, pads: Sequence[str], label: str) -> str:
+        """把若干条音轨并成一条。单条时不能走 ``amix``（``inputs=1`` 会报错）。"""
+        if len(pads) == 1:
+            return f"{pads[0]}anull[{label}]"
+        return "".join(pads) + (
+            f"amix=inputs={len(pads)}:duration=first:normalize=0[{label}]")
 
     def _total_duration(self, timeline: Timeline) -> float:
         if timeline.duration and timeline.duration > 0:

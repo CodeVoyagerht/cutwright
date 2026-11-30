@@ -40,6 +40,11 @@ cutwright build shotlist.json -b resolve  --opt grade=lut.cube
 | `music_loop` | `true` | 配乐比该段短时循环铺满；`false` 就只警告、尾巴留静音 |
 | `dry_run` | `false` | 只打印命令不执行 |
 
+**三种音频都混**：`audio_segments[].kind` 是 `music` / `vo` / `sfx` 时都会进混音。
+`music` 走 ducking 与 `music_loop`；`vo` / `sfx` 按自己的 `gain_db` 直接叠加——不循环，
+也不进侧链（被环境声压下去的该是配乐，不是台词本身）。以前只收 `music`，旁白会被
+静默丢掉：成片连音轨都没有，而 `qc` 的 `audio_exists` 只看文件在不在盘上。
+
 **缓存摘要里有什么**：源文件绝对路径 + `mtime:size`、`src_in`、`src_dur`、`speed`、
 `zoom`/`zoom_amount`/`cx`、画布宽高、fps、是否 preview。**没有**字幕文案、配乐、镜头顺序
 ——改一句字幕不该重切 40 个镜头。改了切片相关的滤镜逻辑要把 `text.RENDER_VERSION`

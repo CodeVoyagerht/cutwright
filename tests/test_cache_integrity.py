@@ -186,7 +186,8 @@ class CacheIntegrityTest(unittest.TestCase):
 
         code, log = self._build(self._shots_two(), out_dir, "--opt", "jobs=1")
         self.assertEqual(code, 0, log)
-        self.assertIn("segments_stale", log)
+        # 人读的汇总行要说出「重切了几个」，而不是只报一句成功
+        self.assertIn("重切 1", log)
 
         # 重切后：体积回到完整片子该有的量级，且成片音视频等长。
         self.assertGreater(os.path.getsize(victim), good_size // 2)
@@ -251,7 +252,6 @@ class CacheIntegrityTest(unittest.TestCase):
 
 class SweepAndJobsTest(unittest.TestCase):
     """不依赖 ffmpeg 的两条边界：中断残留的清理、并行路数的上限。"""
-
     def test_sweep_removes_only_old_part_files(self) -> None:
         """上次被打断留下的 ``*.part.mp4`` 要清掉；刚创建的那个不能动
         （另一个 cutwright 进程可能正在写它）。"""
@@ -294,3 +294,67 @@ class SweepAndJobsTest(unittest.TestCase):
         self.assertEqual(backend._jobs(0), 1)
         backend.options = {"jobs": "64"}
         self.assertEqual(backend._jobs(10), 10)
+
+
+class BuildSummaryTest(unittest.TestCase):
+    """``build`` 收尾那几行要能读：切片计数说人话，异常计数才露头。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not HAS_TOOLS:
+            raise unittest.SkipTest("需要成对的 ffmpeg/ffprobe 才能渲染")
+
+    def setUp(self) -> None:
+        self._tmp = tmpdir("build-summary")
+        self.root = self._tmp.__enter__()
+        self.materials = os.path.join(self.root, "materials")
+        os.makedirs(self.materials, exist_ok=True)
+        self.clip = os.path.join(self.materials, "a.mp4")
+        self.bgm = os.path.join(self.materials, "bgm.wav")
+        _make_clip(self.clip)
+        _make_audio(self.bgm)          # 没有音轨成片体检会判失败，退出码就不是 0 了
+        self.out_dir = os.path.join(self.root, "out")
+
+    def tearDown(self) -> None:
+        self._tmp.__exit__(None, None, None)
+
+    def _build(self) -> Tuple[int, str]:
+        shotlist = os.path.join(self.root, "shotlist.json")
+        _write_shotlist(shotlist, self.materials, [
+            {"act": "a", "shot": "01", "file": "a.mp4",
+             "src_start": 0.0, "src_dur": 1.0, "tl_start": 0.0},
+        ], self.bgm)
+        return _run_cli(["build", shotlist, "-o", self.out_dir])
+
+    def test_counts_are_one_readable_line(self) -> None:
+        code, out = self._build()
+        self.assertEqual(code, 0, out[-800:])
+        self.assertIn("切片: 复用 0", out)
+        # 四个裸 key 不该再逐行出现——它们已经合成一句了
+        for key in ("segments_reused:", "segments_stale:",
+                    "segments_deduped:", "segments_leftover:"):
+            self.assertNotIn(key, out)
+
+    def test_second_build_reuses_every_segment(self) -> None:
+        first, out_first = self._build()
+        self.assertEqual(first, 0, out_first[-800:])
+        second, out_second = self._build()
+        self.assertEqual(second, 0, out_second[-800:])
+        self.assertIn("切片: 复用 1", out_second)
+
+    def test_leftover_is_reported_when_cleaned(self) -> None:
+        import time as _time
+
+        from cutwright.backends.ffmpeg import _LEFTOVER_AGE_S
+
+        self.assertEqual(self._build()[0], 0)
+        stale = os.path.join(self.out_dir, "_build", "seg_deadbeef.part.mp4")
+        with open(stale, "wb") as handle:
+            handle.write(b"junk")
+        old = _time.time() - _LEFTOVER_AGE_S - 60
+        os.utime(stale, (old, old))
+
+        code, out = self._build()
+        self.assertEqual(code, 0, out[-800:])
+        self.assertIn("清掉残留 1", out)
+        self.assertFalse(os.path.exists(stale))

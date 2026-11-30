@@ -34,7 +34,14 @@
   视觉模型时老实落到 `blind` 并说明原因，不猜。宿主能直接报时用
   `CUTWRIGHT_MODEL` / `CUTWRIGHT_MODEL_VISION` 两个环境变量，优先级是
   **命令行 > 声明文件 > 环境变量**；`doctor` 第一屏也会打印当前档位与外部视觉来源。
-  新增 `src/cutwright/capabilities.py` 与 `tests/test_capabilities.py`（20 例）。
+  新增 `src/cutwright/capabilities.py` 与 `tests/test_capabilities.py`（27 例）。
+
+- **语言与剪辑也分档**（`basic` / `standard` / `strong`，`--level` / `CUTWRIGHT_MODEL_LEVEL`）。
+  视觉有硬信号（收不收得进图），语言能力没有——所以认不出就是 `standard`：猜强了会让
+  agent 承诺做不到的事，猜弱了只是多做几步确定性检查。三档只改 `advice` 与允许的动作范围，
+  不改任何数据格式：`basic` 用默认参数跑完就报数字、`strong` 允许「渲一版 → 抽帧/qc →
+  改一次重渲」。优先级是 **命令行 > 声明文件 > 环境变量 > 模型名粗筛 > standard**，
+  粗筛命中时 note 里会写明「这是猜的」。
 
 - **接入自己的大模型（尤其是多模态）**（`cutwright models` / `cutwright vision`）。
   最常见的组合是「语言模型一般、但手上有个很强的多模态模型」，这种情况不该整体换 agent，

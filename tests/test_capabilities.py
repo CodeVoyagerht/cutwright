@@ -212,3 +212,61 @@ class AdviceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LevelTest(unittest.TestCase):
+    """语言/剪辑档位：没有硬信号，所以每条「不是 standard」都要留痕。"""
+
+    def _resolve(self, tmp, **kwargs):
+        return capabilities.resolve(
+            models_path=os.path.join(tmp, "absent.json"),
+            state_path_override=os.path.join(tmp, "agent.json"), **kwargs)
+
+    def test_defaults_to_standard(self):
+        with tmpdir("cap-level-default") as tmp:
+            cap = self._resolve(tmp)
+        self.assertEqual(cap.language, capabilities.LEVEL_STANDARD)
+        self.assertEqual(cap.edit, capabilities.LEVEL_STANDARD)
+        self.assertIn("language", cap.to_dict())
+
+    def test_explicit_level_wins_and_is_noted(self):
+        with tmpdir("cap-level-arg") as tmp:
+            cap = self._resolve(tmp, level="strong")
+        self.assertEqual(cap.edit, capabilities.LEVEL_STRONG)
+        self.assertTrue(any("命令行" in note for note in cap.notes))
+
+    def test_env_level_is_used_when_nothing_else(self):
+        with tmpdir("cap-level-env") as tmp:
+            with mock.patch.dict(os.environ, {capabilities.LEVEL_ENV: "basic"}, clear=False):
+                cap = self._resolve(tmp)
+        self.assertEqual(cap.language, capabilities.LEVEL_BASIC)
+        self.assertTrue(any("环境变量" in note for note in cap.notes))
+
+    def test_strong_model_name_is_guessed_but_said_out_loud(self):
+        with tmpdir("cap-level-guess") as tmp:
+            cap = self._resolve(tmp, model="gpt-5-mini")
+        self.assertEqual(cap.language, capabilities.LEVEL_STRONG)
+        self.assertTrue(any("粗筛" in note for note in cap.notes),
+                        "猜出来的档位必须说明是猜的")
+
+    def test_unknown_level_falls_back_to_standard(self):
+        with tmpdir("cap-level-bogus") as tmp:
+            cap = self._resolve(tmp, level="turbo")
+        self.assertEqual(cap.language, capabilities.LEVEL_STANDARD)
+
+    def test_declared_level_survives_round_trip(self):
+        with tmpdir("cap-level-save") as tmp:
+            path = os.path.join(tmp, "agent.json")
+            capabilities.declare("m", True, level="basic", path=path)
+            state = capabilities.load_state(path)
+        self.assertEqual(state.level, capabilities.LEVEL_BASIC)
+        self.assertEqual(state.to_dict()["level"], capabilities.LEVEL_BASIC)
+
+    def test_level_advice_differs_by_tier(self):
+        basic = capabilities.Capability(tier=capabilities.TIER_BLIND,
+                                        language=capabilities.LEVEL_BASIC)
+        strong = capabilities.Capability(tier=capabilities.TIER_BLIND,
+                                         language=capabilities.LEVEL_STRONG)
+        self.assertNotEqual(basic.level_advice(), strong.level_advice())
+        self.assertTrue(any("默认参数" in line for line in basic.level_advice()))
+        self.assertTrue(any("两趟" in line for line in strong.level_advice()))

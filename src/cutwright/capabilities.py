@@ -37,6 +37,22 @@ TIER_PROXY = "vision-proxy"
 TIER_BLIND = "blind"
 TIERS = (TIER_NATIVE, TIER_PROXY, TIER_BLIND)
 
+#: 语言/剪辑的档位。视觉能力有硬信号（收不收得进图片），语言能力没有——
+#: 只能靠宿主声明，或按模型名粗筛。**认不出就是 standard**：猜强了会让 agent
+#: 承诺它做不到的事，猜弱了只是多做几步确定性检查，后者便宜得多。
+LEVEL_ENV = "CUTWRIGHT_MODEL_LEVEL"
+LEVEL_BASIC = "basic"
+LEVEL_STANDARD = "standard"
+LEVEL_STRONG = "strong"
+LEVELS = (LEVEL_BASIC, LEVEL_STANDARD, LEVEL_STRONG)
+_STRONG_HINTS = ("gpt-5", "claude-4", "claude-opus", "deepseek-v4",
+                 "gemini-3", "qwen3-max", "o3")
+_LEVEL_LABEL = {
+    LEVEL_BASIC: "基础（按默认参数把活干完，不自由发挥）",
+    LEVEL_STANDARD: "标准（可以按素材调整，改动要说清依据）",
+    LEVEL_STRONG: "强（允许自查一轮再改，复杂剧本一次排完）",
+}
+
 _TIER_LABEL = {
     TIER_NATIVE: "原生视觉（宿主模型自己看得见画面）",
     TIER_PROXY: "外部视觉（宿主看不见，靠 cutwright vision 转述）",
@@ -67,6 +83,7 @@ class AgentState:
 
     model: str = ""
     native_vision: Optional[bool] = None
+    level: str = ""
     declared_at: str = ""
     note: str = ""
 
@@ -76,12 +93,14 @@ class AgentState:
         return cls(
             model=str(raw.get("model", "") or ""),
             native_vision=None if native is None else bool(native),
+            level=str(raw.get("level", "") or ""),
             declared_at=str(raw.get("declared_at", "") or ""),
             note=str(raw.get("note", "") or ""),
         )
 
     def to_dict(self) -> Dict[str, Any]:
         return {"model": self.model, "native_vision": self.native_vision,
+                "level": self.level,
                 "declared_at": self.declared_at, "note": self.note}
 
 
@@ -98,12 +117,30 @@ def load_state(path: Optional[str] = None) -> AgentState:
     return AgentState.from_dict(raw if isinstance(raw, dict) else {})
 
 
+def _normalize_level(raw: Any) -> str:
+    """把档位字符串收敛到三个值之一；认不出返回空串（由调用方决定怎么兜）。"""
+    text = str(raw or "").strip().lower()
+    return text if text in LEVELS else ""
+
+
+def _guess_level(model: str) -> str:
+    """按模型名粗筛。认不出返回空串——不猜。"""
+    name = (model or "").strip().lower()
+    if not name:
+        return ""
+    for hint in _STRONG_HINTS:
+        if hint in name:
+            return LEVEL_STRONG
+    return ""
+
+
 def declare(model: str, native_vision: bool, *, note: str = "",
-            path: Optional[str] = None) -> AgentState:
+            level: str = "", path: Optional[str] = None) -> AgentState:
     """记下「我是什么模型、我看不看得见」。会话开始时调一次。"""
     state = AgentState(
         model=str(model or ""),
         native_vision=bool(native_vision),
+        level=_normalize_level(level),
         declared_at=datetime.datetime.now().replace(microsecond=0).isoformat(),
         note=note,
     )
@@ -122,6 +159,9 @@ class Capability:
     tier: str
     model: str = ""
     native_vision: Optional[bool] = None
+    #: 语言理解与剪辑判断的档位（三档同视觉，但含义是「允许做多复杂的事」）。
+    language: str = LEVEL_STANDARD
+    edit: str = LEVEL_STANDARD
     vision_provider: str = ""
     vision_model: str = ""
     declared_at: str = ""
@@ -132,12 +172,19 @@ class Capability:
     def label(self) -> str:
         return _TIER_LABEL.get(self.tier, self.tier)
 
+    @property
+    def level_label(self) -> str:
+        return _LEVEL_LABEL.get(self.language, self.language)
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "tier": self.tier,
             "label": self.label,
             "model": self.model,
             "native_vision": self.native_vision,
+            "language": self.language,
+            "edit": self.edit,
+            "level_label": self.level_label,
             "declared_at": self.declared_at,
             "vision_provider": self.vision_provider,
             "vision_model": self.vision_model,
@@ -148,6 +195,34 @@ class Capability:
 
     def advice(self) -> List[str]:
         """按档位给出可执行的做法。agent 读这几条就够了。"""
+        lines = self._vision_advice()
+        return lines + self.level_advice()
+
+    def level_advice(self) -> List[str]:
+        """语言/剪辑档位能做什么、不能做什么。
+
+        这三条是**行为契约**，不是形容词：basic 不许自由发挥，standard 改什么都要
+        说依据，strong 才允许「渲一遍→看出来→改一遍」这种两趟活。
+        """
+        if self.language == LEVEL_BASIC:
+            return [
+                "用默认参数把活干完：validate → plan → build → qc，四步都跑通再说话。",
+                "不要改分镜表里的剪点、构图、字幕断句；要改先问用户，由他决定。",
+                "一次只做一件事，做完报数（时长、镜数、qc 结果），别顺手加戏。",
+            ]
+        if self.language == LEVEL_STRONG:
+            return [
+                "允许两趟：先渲一版、抽帧或跑 qc、再改一次重渲——但一次会话最多改一轮。",
+                "复杂剧本可以一次排完：分场、拆句、按台词长短分镜，再统一检查节奏。",
+                "改动要能说出依据（「第 3 镜 4.2s 太长，观众会等」），不许只说「优化了」。",
+            ]
+        return [
+            "可以按素材调整：剪点、cx 构图、zoom、字幕断句都行，但每处改动要说清依据。",
+            "时长对不上就 fit_duration，别靠手改一堆 tl_start。",
+            "改完必须 validate + qc，把数字贴出来——「应该没问题」不算结论。",
+        ]
+
+    def _vision_advice(self) -> List[str]:
         if self.tier == TIER_NATIVE:
             return [
                 "可以自己抽帧看画面：`ffmpeg -ss 3 -i out.mp4 -frames:v 1 f.png` 然后直接看图。",
@@ -214,7 +289,7 @@ def _missing_key_hint(models_path: Optional[str]) -> str:
     return "、".join(missing)
 
 
-def resolve(model: str = "", native_vision: Optional[bool] = None, *,
+def resolve(model: str = "", native_vision: Optional[bool] = None, level: str = "", *,
             models_path: Optional[str] = None,
             state_path_override: Optional[str] = None,
             paths: Optional[config.Paths] = None) -> Capability:
@@ -239,6 +314,27 @@ def resolve(model: str = "", native_vision: Optional[bool] = None, *,
                      % state.native_vision)
     provider = _vision_provider(models_path)
 
+    # 语言/剪辑档位：命令行 > 声明文件 > 环境变量 > 模型名粗筛 > standard。
+    # 这一条没有硬信号，所以每一次「不是 standard」都记一条 note，方便事后追问。
+    resolved_level = _normalize_level(level)
+    if resolved_level:
+        notes.append("语言/剪辑档位来自命令行: %s" % resolved_level)
+    if not resolved_level:
+        resolved_level = _normalize_level(state.level)
+        if resolved_level:
+            notes.append("语言/剪辑档位来自声明文件: %s" % resolved_level)
+    if not resolved_level:
+        resolved_level = _normalize_level(os.environ.get(LEVEL_ENV, ""))
+        if resolved_level:
+            notes.append("语言/剪辑档位来自环境变量 %s=%s" % (LEVEL_ENV, resolved_level))
+    if not resolved_level:
+        resolved_level = _guess_level(actual_model)
+        if resolved_level:
+            notes.append("语言/剪辑档位是按模型名粗筛的（%s）——认得出就用，认不出按 "
+                         "standard 算；要精确就显式传 --level。" % actual_model)
+    if not resolved_level:
+        resolved_level = LEVEL_STANDARD
+
     if native_vision is True:
         tier = TIER_NATIVE
     elif provider.name:
@@ -257,5 +353,6 @@ def resolve(model: str = "", native_vision: Optional[bool] = None, *,
         notes.append("外部视觉: %s / %s" % (provider.name, provider.vision_model))
     return Capability(
         tier=tier, model=actual_model, native_vision=native_vision,
+        language=resolved_level, edit=resolved_level,
         vision_provider=provider.name, vision_model=provider.vision_model,
         declared_at=state.declared_at, local=_local_tools(paths), notes=notes)

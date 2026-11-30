@@ -84,6 +84,18 @@ cutwright vision f1.png f2.png --prompt "字幕有没有压住人脸？"   # 借
 - **`vision` 的回答也要挑刺**：它说"看不清"就是看不清，不要替它补全。
 - **档位变了要重跑** `capability`——它每次都按当前配置现算，不缓存结论。
 
+**语言/剪辑也有档位**（`basic` / `standard` / `strong`），决定你能干多复杂的事：
+
+| 档位 | 你能做的 | 别做 |
+| --- | --- | --- |
+| `basic` | 默认参数跑 validate → plan → build → qc，报数字 | 改剪点/构图/字幕，一次干多件事 |
+| `standard` | 按素材调剪点、`cx`、`zoom`、断句，`fit_duration` 拟时长 | 不说依据就改，「应该没问题」当结论 |
+| `strong` | 两趟：渲一版 → 抽帧/qc → 改一次重渲 | 无限迭代，改完不贴数字 |
+
+认不出时是 `standard`（模型名只能粗筛，猜强了会承诺做不到的事）。要精确就显式声明：
+`cutwright capability --model <名> --vision native --level strong --save`，
+宿主脚本也可以传 `CUTWRIGHT_MODEL_LEVEL`。
+
 ## 工作流 A：从素材到成片
 
 ```bash

@@ -280,6 +280,23 @@ key 只从环境变量或用户自己的 `%APPDATA%\cutwright\models.json` 读�
 `models list` 里只出现 `****后四位`**。细节见
 [skills/cutwright/references/capabilities.md](skills/cutwright/references/capabilities.md)。
 
+**语言与剪辑也分三档**（视觉之外的那半句「模型越强、剪得越好」）：
+
+| 档位 | 允许 | 不许 |
+|---|---|---|
+| `basic` | 默认参数跑完 validate → plan → build → qc，报数字 | 改剪点 / 构图 / 断句，一次干多件事 |
+| `standard`（默认） | 按素材调剪点、`cx`、`zoom`、断句，`fit_duration` 拟时长 | 不说依据就改，「应该没问题」当结论 |
+| `strong` | 渲一版 → 抽帧/qc → 改一次重渲（一次会话最多一轮） | 无限迭代，改完不贴 qc 数字 |
+
+```bash
+cutwright capability --level strong            # 这次会话按 strong 干
+CUTWRIGHT_MODEL_LEVEL=basic cutwright capability   # 宿主脚本直接传
+```
+
+语言能力没有硬信号，**认不出就是 `standard`**——模型名只能粗筛，猜强了会让它承诺做不到
+的事；命中粗筛表时会在 note 里写明「这是猜的」。优先级：
+**命令行 > 声明文件 > 环境变量 > 模型名粗筛 > `standard`**。
+
 ## 命令一览
 
 | 命令 | 作用 | 副作用 |
@@ -336,7 +353,7 @@ key 只从环境变量或用户自己的 `%APPDATA%\cutwright\models.json` 读�
 python -m unittest discover -s tests -t .
 ```
 
-406 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
+413 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
 而不是 fail——CI 上的 `windows-latest` 有 ffmpeg，本地没装的开发者也不该被卡住。
 
 这台机器上的实测记录（doctor / validate / plan / build / qc / 剪映草稿 / 406 个用例）

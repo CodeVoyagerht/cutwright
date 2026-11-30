@@ -207,7 +207,7 @@ cutwright build real-11-13.json -o out
 
 ```
 python -m unittest discover -s tests -t .
-Ran 406 tests in 40.806s
+Ran 413 tests in 44.263s
 OK (skipped=2)
 ```
 
@@ -308,6 +308,26 @@ $ cutwright vision docs/images/import-style.jpg
 ```
 
 这两种情况都退出 1，`--json` 里是 `{"ok": false, "error": …}`。
+
+**⑥ 语言/剪辑档位**
+
+```
+$ cutwright capability --level strong
+注意: 语言/剪辑档位来自命令行: strong
+视觉能力: blind —— 看不见（没有任何视觉能力）
+  语言/剪辑  strong —— 强（允许自查一轮再改，复杂剧本一次排完）
+  …
+    - 允许两趟：先渲一版、抽帧或跑 qc、再改一次重渲——但一次会话最多改一轮。
+    - 复杂剧本可以一次排完：分场、拆句、按台词长短分镜，再统一检查节奏。
+    - 改动要能说出依据（「第 3 镜 4.2s 太长，观众会等」），不许只说「优化了」。
+
+$ cutwright capability --model gpt-5-mini --vision native
+注意: 语言/剪辑档位是按模型名粗筛的（gpt-5-mini）——认得出就用，认不出按 standard 算；要精确就显式传 --level。
+  语言/剪辑  strong —— 强（允许自查一轮再改，复杂剧本一次排完）
+```
+
+三档的差别只体现在 `advice` 与实际允许的动作范围上，不改任何数据格式——所以老分镜表
+在 basic 档上照样能跑通，只是不该做「两趟修改」这种消耗。
 
 **没验的部分**：真实厂商端点的成功回包（本机没有可用的多模态 key）。请求体形状与回包
 解析由 `tests/test_vision.py` 的 19 个用例覆盖（mock 掉 `_post_json`），但「某家真实

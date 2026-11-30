@@ -355,3 +355,51 @@ class InitNameTest(unittest.TestCase):
             with open(os.path.join(target, "shotlist.json"), encoding="utf-8") as fh:
                 data = json.load(fh)
         self.assertEqual(data["name"], "film2")
+
+
+ROTATED_OVERFLOW = {
+    "name": "rotated-overflow",
+    "canvas": {"width": 540, "height": 960},
+    "fps": 30,
+    "total_duration": 2.0,
+    "styles": {"斜花字": {"font_height_px": 60, "rotation_deg": 30}},
+    "video_segments": [
+        {"file": "a.mp4", "src_start": 0.0, "src_dur": 2.0, "tl_start": 0.0},
+    ],
+    "text_segments": [
+        {"text": "斜着放的花字一定要够长才能看出越界这件事真的会被切掉",
+         "tl_start": 0.2, "tl_dur": 1.6, "style": "斜花字"},
+    ],
+}
+
+
+class BuildAbortMessageTest(unittest.TestCase):
+    """``build`` 半路停下时，要说清楚「改哪个数字」。
+
+    校验报告里已经给了建议字号，但 ``build`` 是大家真正会敲的那条命令——
+    如果它只说「有 1 个错误」，用户还得再跑一次 ``validate`` 才知道怎么改。
+    """
+
+    def test_e062_abort_prints_the_suggested_size(self):
+        with tmpdir("build-abort") as tmp:
+            path = os.path.join(tmp, "rot.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(ROTATED_OVERFLOW, fh, ensure_ascii=False)
+            out_dir = os.path.join(tmp, "out")
+            code, _, err = _run(["build", path, "-o", out_dir])
+
+            self.assertEqual(code, 1)
+            self.assertIn("E062", err)
+            self.assertIn("font_height_px 调到", err)   # 建议字号必须出现在这里
+            self.assertIn("旋转 30°", err)
+            self.assertIn("右边切掉", err)
+            self.assertIn("已中止", err)
+
+    def test_abort_happens_before_any_output_directory(self):
+        with tmpdir("build-abort-dir") as tmp:
+            path = os.path.join(tmp, "rot.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(ROTATED_OVERFLOW, fh, ensure_ascii=False)
+            out_dir = os.path.join(tmp, "out")
+            _run(["build", path, "-o", out_dir])
+            self.assertFalse(os.path.exists(out_dir), "校验没过就不该先建输出目录")

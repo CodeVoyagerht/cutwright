@@ -30,6 +30,9 @@ cutwright capability --json | jq '{tier, model, vision_provider}'
   "label": "外部视觉（宿主看不见，靠 cutwright vision 转述）",
   "model": "small-llm",
   "native_vision": false,
+  "language": "standard",
+  "edit": "standard",
+  "level_label": "标准（可以按素材调整，改动要说清依据）",
   "declared_at": "2026-11-30T14:41:06",
   "vision_provider": "main",
   "vision_model": "gpt-4o-mini",
@@ -40,6 +43,29 @@ cutwright capability --json | jq '{tier, model, vision_provider}'
 ```
 
 `advice` 是给人（或 agent）看的下一步，不用自己再拼。
+
+### 语言与剪辑也有三档（`basic` / `standard` / `strong`）
+
+视觉能力有硬信号（收不收得进图片），语言与剪辑能力没有——**测不出来**，只能声明。
+所以这里的原则是：**认不出就是 `standard`**。猜强了会让 agent 承诺做不到的事，
+猜弱了只是多做几步确定性检查，后者便宜得多。
+
+| 档位 | 允许做的事 | 禁止 |
+| --- | --- | --- |
+| `basic` | 用默认参数跑 validate → plan → build → qc，报数字 | 改剪点/构图/字幕断句；一次干多件事 |
+| `standard`（默认） | 按素材调剪点、`cx`、`zoom`、字幕断句；`fit_duration` 拟合时长 | 不说依据就改；「应该没问题」当结论 |
+| `strong` | 两趟活：渲一版 → 抽帧/qc → 改一次重渲（一次会话最多一轮） | 无限迭代；改完不贴 qc 数字 |
+
+优先级：**命令行 > 声明文件 > 环境变量 > 模型名粗筛 > `standard`**。
+
+```bash
+cutwright capability --level strong                 # 这次会话按 strong 干
+cutwright capability --model gpt-5-mini --vision native --level strong --save   # 记下来
+CUTWRIGHT_MODEL_LEVEL=basic cutwright capability    # 宿主脚本直接传
+```
+
+模型名粗筛用的是一张短表（`gpt-5` / `claude-4` / `deepseek-v4` / `gemini-3` …），
+命中就记一条 note 说明「这是猜的」；没命中按 `standard`。**想精确就显式传 `--level`。**
 
 ## 二、声明存在哪
 

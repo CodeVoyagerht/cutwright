@@ -332,7 +332,23 @@ def cmd_build(args: argparse.Namespace) -> int:
             print(f"构建成功（{args.backend}）")
             for artifact in result.artifacts:
                 print(f"  → {artifact}")
-            for key, value in (result.data or {}).items():
+            payload = dict(result.data or {})
+            # 切片相关的四个计数单独说人话：复用多少、重切多少、去重多少、清理多少。
+            # 裸着打四行 `segments_reused: 0` 没人看得懂，而这几个数字恰是「这次为什么快/慢」的答案。
+            reused = payload.pop("segments_reused", None)
+            stale = payload.pop("segments_stale", None)
+            deduped = payload.pop("segments_deduped", None)
+            leftover = payload.pop("segments_leftover", None)
+            if reused is not None:
+                bits = [f"复用 {reused}"]
+                if stale:
+                    bits.append(f"重切 {stale}（缓存对不上时长）")
+                if deduped:
+                    bits.append(f"去重 {deduped}")
+                if leftover:
+                    bits.append(f"清掉残留 {leftover}")
+                print("  切片: " + " · ".join(bits))
+            for key, value in payload.items():
                 if isinstance(value, (str, int, float)):
                     print(f"  {key}: {value}")
         else:
@@ -700,8 +716,10 @@ def cmd_capability(args: argparse.Namespace) -> int:
             raise SystemExit("--save 要一起给 --model（声明的是「哪个模型 + 看不看得见」）")
         if native is None:
             raise SystemExit("--save 要一起给 --vision native|none")
-        caps.declare(args.model, native, note=args.note or "")
-    capability = caps.resolve(model=args.model or "", native_vision=native)
+        caps.declare(args.model, native, note=args.note or "",
+                     level=args.level or "")
+    capability = caps.resolve(model=args.model or "", native_vision=native,
+                              level=args.level or "")
 
     if args.json:
         _print_json(capability.to_dict())
@@ -712,6 +730,7 @@ def cmd_capability(args: argparse.Namespace) -> int:
         print(f"  宿主模型  {capability.model}{when}")
     else:
         print("  宿主模型  未声明（`cutwright capability --model <名> --vision native|none --save`）")
+    print(f"  语言/剪辑  {capability.language} —— {capability.level_label}")
     if capability.vision_provider:
         print(f"  外部视觉  {capability.vision_provider} / {capability.vision_model}")
     else:
@@ -945,6 +964,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="宿主模型自己收不收图片：native=收，none=不收")
     sp.add_argument("--save", action="store_true", help="把这次「模型 + 看不看得见」记下来")
     sp.add_argument("--note", help="声明时顺便记一句备注")
+    sp.add_argument("--level", choices=["basic", "standard", "strong"],
+                    help="语言/剪辑档位：basic 只按默认参数干完，strong 允许自查一轮再改")
 
     # models 自己管 --json（每个 action 各有一个），所以不套 add()
     sp = sub.add_parser("models", help="接入自己的大模型（尤其是多模态）",

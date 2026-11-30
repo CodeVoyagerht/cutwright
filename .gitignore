@@ -69,3 +69,4 @@ examples/stress_long/materials/
 examples/stress_long/materials.json
 examples/stress_long/shotlist.json
 examples/stress_long/out/
+.tmp-vm/

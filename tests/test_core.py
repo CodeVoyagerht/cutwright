@@ -186,6 +186,18 @@ class TestSchema(unittest.TestCase):
         self.assertEqual(lines, 8)      # 每行 4 个字 → 30 字要 8 行
         self.assertGreater(block_h, 900)
 
+    def test_bottom_margin_that_pushes_text_off_the_top(self):
+        """块本身放得下、但贴底边距太大把它顶出画布——切的是字头。"""
+        doc = _mini_shotlist(
+            canvas={"width": 540, "height": 960},
+            text_segments=[{"text": "字" * 20, "tl_start": 0.2, "tl_dur": 1.8,
+                            "style": "caption"}],
+            styles={"caption": {"font_height_px": 100, "bottom_margin_px": 520}},
+        )
+        issues = [i for i in validate(doc) if i.code == "E062"]
+        self.assertEqual(len(issues), 1)
+        self.assertIn("上边切掉", issues[0].message)
+
 
 class TestTimeline(unittest.TestCase):
     def test_sequential_tl_start(self):

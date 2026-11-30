@@ -60,6 +60,10 @@ IMAGE_SUFFIXES = (
     ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif",
 )
 
+# 音频类型。只认这三种：拼错的 kind（"musci"）以前会被当成「非 music」，
+# 于是既不循环也不进 ducking，用户听不出哪里不对，只知道「配乐好像怪怪的」。
+AUDIO_KINDS = ("music", "sfx", "vo")
+
 
 def split_keywords(text: str) -> Tuple[str, List[str]]:
     """按分隔符把文案切成「常规段 + 关键词段列表」。
@@ -309,7 +313,7 @@ class AudioSegment:
             tl_dur=_as_opt_float(raw.get("tl_dur")),
             src_start=_as_float(raw.get("src_start"), 0.0),
             gain_db=_as_float(raw.get("gain_db"), 0.0),
-            kind=str(raw.get("kind", "music") or "music"),
+            kind=str(raw.get("kind", "music") or "music").strip().lower(),
             extra={k: v for k, v in raw.items() if k not in known},
         )
 
@@ -632,6 +636,26 @@ def estimate_text_block(text: str, style: TextStyle,
     return lines, lines * line_h + pad * 2
 
 
+def text_vertical_overflow(block_h: float, style: TextStyle,
+                           canvas_h: int) -> tuple[float, float]:
+    """按 ``text._paste_block`` 的定位规则，算上下各被切掉多少像素。
+
+    只看「块比画布高」是不够的：贴底字幕给了 ``bottom_margin_px`` 时，块本身
+    放得下、但整块被顶到画布上方去，切的是字头。返回 ``(上切, 下切)``。
+    """
+    if block_h <= 0 or canvas_h <= 0:
+        return 0.0, 0.0
+    if style.center_ratio_y is not None:
+        top = canvas_h * float(style.center_ratio_y) - block_h / 2.0
+    elif style.bottom_margin_px is not None:
+        top = canvas_h - float(style.bottom_margin_px) - block_h
+    else:
+        top = (canvas_h - block_h) / 2.0
+    above = max(0.0, -top)
+    below = max(0.0, top + block_h - canvas_h)
+    return above, below
+
+
 def validate(shotlist: Shotlist, check_files: bool = False) -> List[Issue]:
     """对 shotlist 做静态体检，返回问题列表（空列表 = 可以渲染）。
 
@@ -728,20 +752,28 @@ def validate(shotlist: Shotlist, check_files: bool = False) -> List[Issue]:
             # 像「字被切了」，但日志、体检、退出码全是绿的——所以在这里先算。
             style = shotlist.styles.get(seg.style) or TextStyle()
             lines, block_h = estimate_text_block(seg.text, style, shotlist.canvas)
-            if lines and block_h > shotlist.canvas.height:
-                fit_font = max(8, int(float(style.font_height_px) *
-                                      shotlist.canvas.height / block_h * 0.92))
-                err("E062",
-                    f"这段文字折行后约 {lines} 行、{block_h:.0f}px 高，"
-                    f"画布只有 {shotlist.canvas.height}px：上下会被切掉 "
-                    f"{block_h - shotlist.canvas.height:.0f}px。"
-                    f"把 font_height_px 调到 {fit_font}px 左右，"
-                    f"或者设 max_chars_per_line、拆成两条", where)
-            elif lines and block_h > shotlist.canvas.height * 0.88:
-                warn("W050",
-                     f"这段文字折行后约 {lines} 行、{block_h:.0f}px 高，"
-                     f"占掉画布 {block_h / shotlist.canvas.height * 100:.0f}% 的高度"
-                     f"——再多几个字就会被切", where)
+            if lines:
+                above, below = text_vertical_overflow(block_h, style, shotlist.canvas.height)
+                if above + below > 1.0:
+                    cut = []
+                    if above > 1.0:
+                        cut.append(f"上边切掉 {above:.0f}px")
+                    if below > 1.0:
+                        cut.append(f"下边切掉 {below:.0f}px")
+                    fit_font = max(8, int(float(style.font_height_px) *
+                                          shotlist.canvas.height / block_h * 0.92))
+                    err("E062",
+                        f"这段文字折行后约 {lines} 行、{block_h:.0f}px 高，"
+                        f"按当前的垂直位置会被{'、'.join(cut)}"
+                        f"（画布高 {shotlist.canvas.height}px）。"
+                        f"把 font_height_px 调到 {fit_font}px 左右，"
+                        f"或者调 bottom_margin_px / center_ratio_y、"
+                        f"设 max_chars_per_line、拆成两条", where)
+                elif block_h > shotlist.canvas.height * 0.88:
+                    warn("W050",
+                         f"这段文字折行后约 {lines} 行、{block_h:.0f}px 高，"
+                         f"占掉画布 {block_h / shotlist.canvas.height * 100:.0f}% 的高度"
+                         f"——再多几个字就会被切", where)
 
     # --- 叠加层 / 音频 ---
     # 这两层都没有"连续性"概念：放哪儿就在哪儿。但「放在片尾之后」等于放了个空气——
@@ -770,6 +802,9 @@ def validate(shotlist: Shotlist, check_files: bool = False) -> List[Issue]:
             err("E052", f"tl_dur 必须为正数，当前 {au.tl_dur}", where)
         if au.tl_start < 0:
             err("E053", f"tl_start 不能为负，当前 {au.tl_start}", where)
+        if au.kind not in AUDIO_KINDS:
+            warn("W051", f"未知音频类型 {au.kind!r}——只认 {'/'.join(AUDIO_KINDS)}；"
+                         "它会按旁白处理（不循环、不被环境声压下去）", where)
         if derived > 0 and au.tl_start >= derived - _CHAIN_EPS:
             warn("W045", f"起点 {au.tl_start:.3f}s 已在成片末尾（{derived:.3f}s）之后，永远不会响", where)
         elif derived > 0 and au.tl_dur is not None and au.tl_start + au.tl_dur > derived + 0.01:

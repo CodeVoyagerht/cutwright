@@ -7,13 +7,23 @@
 
 ### 修复
 
+- **旁白与音效被整段丢掉，成片连音轨都没有**：混音只收 `kind == "music"`，而
+  `schema` 允许 `music` / `sfx` / `vo` 三种——`vo` / `sfx` 的音频段不进任何一条链路，
+  `build` 照样报成功，`qc` 的 `audio_exists` 也照样说「音频都在盘上」（它只查文件在不在）。
+  现在三种都混：`music` 走 ducking 与 `music_loop`，`vo` / `sfx` 按自己的 `gain_db`
+  直接叠加。顺手给拼错的 `kind` 加了 `W051`（`"musci"` 以前会被当成「非 music」，
+  既不循环也不让路，听起来只是「配乐怪怪的」）。新增
+  `test_voiceover_audio_is_mixed_not_dropped` 与 `tests/test_audio_kind.py`（3 例）。
+
 - **长字幕在小画布上被上下切掉，而且没人说**：折行按「画布宽度的 92% ÷ 字号」
   算，`font_height_px = 145` 放在 540×960 的画布上每行只放得下 3 个字，一段 40 字
   的解说就是 14 行、约 2400px 高——渲染器遇到放不下的块直接裁（`_composite_clipped`），
   屏幕上是「字被切了」，而日志、体检、退出码全是绿的。现在 `validate` 先算一遍：
   放不下报 `E062`（带行数、块高、建议字号与两个可选旋钮），占到画布 88% 以上报
   `W050`。估算口径与 `text._chars_that_fit` 对齐，并有一条用例钉住两处不许分叉
-  （`test_estimate_matches_the_renderer`）。新增 4 例。
+  （`test_estimate_matches_the_renderer`）。算的是**垂直位置**，不只是块高：贴底
+  字幕给了大的 `bottom_margin_px` 时块本身放得下、却被顶出画布上方，报告的会是
+  「上边切掉 N px」。新增 5 例。
 
 - **画中画轨被当成主轨读进来**：剪映草稿里 ``flag = 2`` 的视频轨是画中画，
   以前它的片段会和主轨一起进 ``video_segments``，撞出「镜头重叠」，而 ``build``

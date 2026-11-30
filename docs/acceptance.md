@@ -332,3 +332,25 @@ $ cutwright capability --model gpt-5-mini --vision native
 **没验的部分**：真实厂商端点的成功回包（本机没有可用的多模态 key）。请求体形状与回包
 解析由 `tests/test_vision.py` 的 19 个用例覆盖（mock 掉 `_post_json`），但「某家真实
 服务返回什么」没有实测——这条如实记为未验收项。
+
+
+## 12. 沙箱压测（坏掉的机器上会怎样）
+
+`tools/sandbox_stress.py` 把「用户机器可能是坏的」逐条做成用例：独立进程、独立工作目录，
+判据是**退出码 + 输出里有没有那句话**，不是「看起来没报错」。八条全过（本机 Windows）：
+
+| 用例 | 造的场景 | 期望 / 实测 |
+| --- | --- | --- |
+| `missing-ffmpeg` | `CUTWRIGHT_FFMPEG` 指到一个不是可执行文件的 txt | 0.7s，报清「不是可执行文件」 |
+| `readonly` | `icacls <dir> /deny <user>:(W)` | 0.3s，报「拒绝访问」 |
+| `longpath` | 中文 + 空格 + 14 层长目录，路径超 260 字符 | 16.9s，正常出片 |
+| `concurrent` | 两个进程同时 build 同一个 `-o` | 16.1s，`codes=[1,0]`，成片可播 13.80s |
+| `no-pillow` | `PYTHONPATH` 前置一个抛 ImportError 的 `PIL.py` | 0.3s，报「装 Pillow」 |
+| `bad-home` | `APPDATA`/`HOME` 指到 `Z:\definitely-not-here` | 0.4s，`capability` 照常给 JSON |
+| `garbage` | canvas 0/-1、fps 0、`speed` 0 与 1e9、负 `tl_dur`、`kind: "musci"` | 0.2s，E001 等校验报出来 |
+| `interrupt` | 构建 4 秒后 kill 进程，再重跑 | 20.2s，第二轮正常出片 |
+
+`concurrent` 这条抓到一个真 bug：两个进程会同时写同一个 `<name>.mp4`，成品是
+`Invalid NAL unit size`——文件名、时长都对，就是播不了。现在切片临时名带 pid 与序号，
+输出目录用操作系统文件锁挡住后来者，拿不到锁明确报「输出目录正被另一个构建使用」。
+

@@ -278,13 +278,19 @@ def _print_plan(plan: Dict[str, Any]) -> None:
     if not shots:
         return
     speed = "（--fast 预览档）" if plan.get("preview") else ""
+    cached = int(plan.get("cached") or 0)
+    to_cut = int(plan.get("to_cut") or 0)
     print(f"\n计划: {len(shots)} 段切片 → {plan.get('output', '')}")
     print(f"  画布 {plan.get('canvas', '?')} @ {plan.get('fps', '?')}fps，"
           f"成片 {plan.get('duration', '?')}s{speed}")
+    if "cached" in plan:
+        print(f"  缓存: 命中 {cached} 段 · 要新切 {to_cut} 段"
+              + ("（首次渲，全都要切）" if cached == 0 else ""))
     for shot in shots:
+        mark = "（缓存）" if shot.get("cached") else ""
         print(f"  [{shot['index']}] {shot['name']:<16s}"
               f" 入点 {shot['src_in']:>7.3f}s +{shot['src_dur']:.2f}s"
-              f"  → {shot['segment']}")
+              f"  → {shot['segment']}{mark}")
     print("  （切片名带内容摘要：名字一样就是能直接复用的缓存）")
 
 

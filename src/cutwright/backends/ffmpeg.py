@@ -209,6 +209,9 @@ class FFmpegBackend(Backend):
             )
         finally:
             self._log_handle.close()
+            # 锁要在 finally 里放：渲染中途抛错时也要把 .cutwright.lock 收掉，
+            # 否则这台机器上的下一次构建会被自己的上一轮挡住。
+            _unlock_out_dir(out_dir)
 
         if not self.options.get("keep_temp", True):
             self._cleanup(build_dir)
@@ -256,9 +259,14 @@ class FFmpegBackend(Backend):
         height = int(timeline.canvas.height)
         fps = float(timeline.fps or 30.0)
         total = self._total_duration(timeline)
+        build_dir = os.path.join(out_dir, "_build")
         shots = []
+        cached = 0
         for position, clip in enumerate(timeline.clips, start=1):
             digest = _segment_digest(clip, width, height, fps, self.options)
+            segment = os.path.join(build_dir, f"seg_{digest}.mp4")
+            hit = os.path.exists(segment)
+            cached += 1 if hit else 0
             shots.append({
                 "index": position,
                 "name": clip.name,
@@ -267,6 +275,7 @@ class FFmpegBackend(Backend):
                 "src_dur": round(float(clip.src_dur), 3),
                 "tl_start": round(float(clip.tl_start), 3),
                 "segment": f"_build/seg_{digest}.mp4",
+                "cached": hit,
             })
         return BuildResult(
             backend=self.name,
@@ -280,6 +289,8 @@ class FFmpegBackend(Backend):
                 "fps": fps,
                 "duration": round(total, 3),
                 "shots": shots,
+                "cached": cached,
+                "to_cut": len(shots) - cached,
             },
         )
 
@@ -1243,6 +1254,32 @@ _PART_COUNTER = itertools.count(1)
 _OUT_LOCKS = {}
 
 
+def _unlock_out_dir(out_dir: str) -> None:
+    """释放输出目录的锁并删掉锁文件。重复调用安全（atexit 也会调一次）。"""
+    handle = _OUT_LOCKS.pop(out_dir, None)
+    if handle is None:
+        return
+    path = os.path.join(out_dir, ".cutwright.lock")
+    try:
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        handle.close()
+    except OSError:
+        pass
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def _lock_out_dir(out_dir: str) -> str:
     """给输出目录加锁，返回空串表示拿到；否则返回给人看的拒绝理由。
 
@@ -1275,29 +1312,7 @@ def _lock_out_dir(out_dir: str) -> str:
         return ("输出目录正被另一个构建使用。等它结束，或换一个 -o 目录——"
                 "两个进程同时往一个成片文件里写，出来的是坏文件。")
     _OUT_LOCKS[out_dir] = handle
-
-    def _release(target=out_dir, locked=handle, lock_path=path):
-        _OUT_LOCKS.pop(target, None)
-        try:
-            locked.seek(0)
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(locked.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(locked.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
-        try:
-            locked.close()
-        except OSError:
-            pass
-        try:
-            os.remove(lock_path)
-        except OSError:
-            pass
-
-    atexit.register(_release)
+    atexit.register(_unlock_out_dir, out_dir)
     return ""
 
 

@@ -29,6 +29,7 @@ python -m cutwright build examples/demo/shotlist.json -o out/demo --dry-run
 ```text
 计划: 4 段切片 → .../out/demo/xxx.mp4
   画布 540x960 @ 30.0fps，成片 6.0s
+  缓存: 命中 0 段 · 要新切 4 段（首次渲，全都要切）
   [1] clip01.mp4       入点   0.200s +1.50s  → _build/seg_55302f6842.mp4
   [2] clip02.mp4       入点   0.500s +1.50s  → _build/seg_1da789d01d.mp4
   ...
@@ -38,7 +39,7 @@ python -m cutwright build examples/demo/shotlist.json -o out/demo --dry-run
 看三件事：
 
 1. **每段切的是哪一秒**——`入点 0.200s +1.50s` 是「从素材 0.2 秒处取 1.5 秒」；
-2. **总共几段**——段数就是 FFmpeg 要跑的次数，估时间先数这个；
+2. **总共几段、命中几段缓存**——表头那行直接说清这次要新切几段，命中缓存的会标「（缓存）」；
 3. **切片名**——带内容摘要，改一句字幕、动一个入点，只有那一段的名字会变。
 
 这一步 0.5 秒左右，而且**不创建输出目录**：`--dry-run` 就是拿来看的。

@@ -291,6 +291,23 @@ class TestDryRunPlan(unittest.TestCase):
                           "--fast", "--force"])
         self.assertIn("预览档", out)
 
+    def test_plan_counts_cache_hits(self):
+        """计划里要写清「命中几段缓存、还要新切几段」——这决定了要等多久。"""
+        path = self._write("ok.json", CLEAN)
+        _, out, _ = _run(["build", path, "-o", self.dir, "--dry-run", "--force"])
+        self.assertIn("缓存: 命中 0 段", out)
+        self.assertIn("要新切 2 段", out)
+
+    def test_json_reports_cached_and_to_cut(self):
+        """同样的两个数也要能程序化读到（JSON 里）。"""
+        path = self._write("ok.json", CLEAN)
+        code, out, _ = _run(["build", path, "-o", self.dir,
+                             "--dry-run", "--force", "--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out[out.index("{"):out.rindex("}") + 1])
+        self.assertEqual(payload["result"]["data"]["cached"], 0)
+        self.assertEqual(payload["result"]["data"]["to_cut"], 2)
+
 
 class TestDryRunWithoutTools(unittest.TestCase):
     """没装 ffmpeg 的机器上，预演也得能看方案。

@@ -7,6 +7,14 @@
 
 ### 修复
 
+- **两个构建同时写一个输出目录会产出坏视频**：切片临时名以前是确定性的
+  （`seg_<摘要>.part.mp4`），两个进程会互相把临时文件 `os.replace` 走，先报
+  `FileNotFoundError`，修好临时名之后又会同时写同一个 `<name>.mp4`，成品是
+  `Invalid NAL unit size`——文件名、时长都对，就是播不了。现在临时名带 pid 与序号，
+  输出目录用操作系统文件锁（Windows `msvcrt.locking` / POSIX `fcntl.flock`）挡住后来者，
+  拿不到锁就明确报「输出目录正被另一个构建使用」，锁在 `finally` 里释放。
+  新增 `tools/sandbox_stress.py` 的 `concurrent` 用例与 `OutDirLockTest`。
+
 - `skills/cutwright/scripts/verify.py` 找仓库根少算了一层（`REPO` 指到 `skills/`，
   于是去找 `skills/src`）：按 `SKILL.md` 让它验收时报「找不到 cutwright」。现在往上数三层。
 - 自己写出去的图片叠加层读不回来：overlay 写成 `flag=2` 副视频轨，而读草稿时把所有
@@ -134,6 +142,11 @@
   空转（`_jobs(1) == 1`，本来就 clamp 了，只是没人测）。
 
 ### 变更
+
+- **`--dry-run` 会说清「命中几段缓存、还要新切几段」**：以前预演只列每段用什么片源、
+  缓存名是什么，但**要不要等**得自己一段段对照文件名。现在表头直接给
+  `缓存: 命中 4 段 · 要新切 0 段`，命中的那几行后面标「（缓存）」；
+  JSON 里同样有 `result.data.cached` / `to_cut`，脚本里能提前判「这次大概多久」。
 
 - **「合成成片」这一步会说一声，并给出耗时拆分**：切片切完之后是整片重编码——
   长片里最慢的一段，以前终端上没有任何提示，看起来像卡死在最后一镜。现在会打

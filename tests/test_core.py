@@ -132,6 +132,60 @@ class TestSchema(unittest.TestCase):
         })
         self.assertIn("E052", {i.code for i in validate(sl)})
 
+    def test_long_text_on_small_canvas_is_an_error(self):
+        """小画布 + 大字号 + 长文案：渲染器会把字裁掉，体检必须先说。"""
+        long_text = ("郑州奥体中心的水世界今天开园了，早上六点就开始排队，"
+                     "航拍看到人潮从东门一直排到停车场，这是今年夏天最热闹的一天")
+        doc = _mini_shotlist(
+            canvas={"width": 540, "height": 960},
+            text_segments=[{"text": long_text, "tl_start": 0.2, "tl_dur": 1.8,
+                            "style": "caption"}],
+            styles={"caption": {"font_height_px": 145}},
+        )
+        issues = [i for i in validate(doc) if i.code == "E062"]
+        self.assertEqual(len(issues), 1)
+        message = issues[0].message
+        self.assertIn("行", message)                 # 说出折成了几行
+        self.assertIn("font_height_px", message)     # 给出能改的旋钮
+        self.assertIn("max_chars_per_line", message)
+
+    def test_text_that_fits_has_no_overflow_issue(self):
+        """字号合适就不该报——不能一有文字就拦。"""
+        doc = _mini_shotlist(
+            canvas={"width": 540, "height": 960},
+            text_segments=[{"text": "郑州奥体中心今天开园", "tl_start": 0.2,
+                            "tl_dur": 1.8, "style": "caption"}],
+            styles={"caption": {"font_height_px": 48}},
+        )
+        codes = {i.code for i in validate(doc)}
+        self.assertNotIn("E062", codes)
+        self.assertNotIn("W050", codes)
+
+    def test_text_nearly_filling_the_canvas_warns(self):
+        """占掉画布 88% 以上就警告：还没被切，但再多几个字就切了。"""
+        doc = _mini_shotlist(
+            canvas={"width": 540, "height": 960},
+            text_segments=[{"text": "字" * 50, "tl_start": 0.2,
+                            "tl_dur": 1.8, "style": "caption"}],
+            styles={"caption": {"font_height_px": 80}},
+        )
+        codes = {i.code for i in validate(doc)}
+        self.assertIn("W050", codes)
+        self.assertNotIn("E062", codes)
+
+    def test_estimate_matches_the_renderer(self):
+        """估算与真渲染必须同一套口径——分叉了体检就会说谎。"""
+        from cutwright.schema import Canvas, TextStyle, _chars_per_line, estimate_text_block
+        from cutwright.text import _chars_that_fit
+
+        style = TextStyle(font_height_px=100)
+        canvas = Canvas(width=540, height=960)
+        self.assertEqual(_chars_that_fit(style, canvas.width),
+                         _chars_per_line(style, canvas.width))
+        lines, block_h = estimate_text_block("字" * 30, style, canvas)
+        self.assertEqual(lines, 8)      # 每行 4 个字 → 30 字要 8 行
+        self.assertGreater(block_h, 900)
+
 
 class TestTimeline(unittest.TestCase):
     def test_sequential_tl_start(self):

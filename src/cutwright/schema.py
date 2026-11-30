@@ -587,6 +587,50 @@ BUILTIN_STYLE_ROLES = ("caption", "title", "huazi", "end", "vo_hidden")
 所以拼写保护还在。
 """
 
+# 折行估算用的两个常数，必须和 text.py 的排版口径一致：
+# ``text._chars_that_fit`` 只用画布宽度的 92%，``text._draw_lines`` 的行距是
+# 字高的 1.18 倍。改那边就要改这里，否则体检说「放得下」、渲染却把字切掉。
+_TEXT_WIDTH_RATIO = 0.92
+_TEXT_LINE_SPACING = 1.18
+
+
+def _chars_per_line(style: TextStyle, canvas_w: int) -> int:
+    """一行大概能放几个字：先看样式上限，再看画布实际宽度，取小的。
+
+    和 :func:`cutwright.text._chars_that_fit` 是同一套算法（那边按像素折行，
+    这边只做估算），刻意不 import 它——``schema`` 不该为了校验去拉 Pillow。
+    """
+    limit = int(style.max_chars_per_line or 0)
+    height = float(style.font_height_px or 0.0)
+    if height <= 0 or canvas_w <= 0:
+        return limit
+    by_width = int((canvas_w * _TEXT_WIDTH_RATIO) // height)
+    if by_width < 1:
+        return 1
+    return by_width if limit <= 0 else min(limit, by_width)
+
+
+def estimate_text_block(text: str, style: TextStyle,
+                        canvas: "Canvas") -> tuple[int, float]:
+    """估算一段文字折行后的行数与整块高度（像素）。
+
+    不加载字体、不画图：按「每行 N 个字 × 行高」算一个上界。中文等宽，误差
+    很小；英文按字宽算是偏保守的（真实会短一些），所以不会漏报。
+    """
+    body = (text or "").strip()
+    if not body or style.invisible:
+        return 0, 0.0
+    height = float(style.font_height_px or 0.0)
+    if height <= 0:
+        return 0, 0.0
+    per_line = _chars_per_line(style, canvas.width)
+    if per_line <= 0:
+        return 0, 0.0
+    lines = -(-len(body) // per_line)
+    line_h = height * _TEXT_LINE_SPACING
+    pad = max(0.0, float(style.stroke_width_px or 0.0)) + 4.0
+    return lines, lines * line_h + pad * 2
+
 
 def validate(shotlist: Shotlist, check_files: bool = False) -> List[Issue]:
     """对 shotlist 做静态体检，返回问题列表（空列表 = 可以渲染）。
@@ -678,6 +722,26 @@ def validate(shotlist: Shotlist, check_files: bool = False) -> List[Issue]:
                 err("E033", f"tl_start 不能为负，当前 {seg.tl_start}", where)
             if seg.tl_start is not None and derived > 0 and seg.tl_start >= derived - 1e-6:
                 warn("W034", f"起始 {seg.tl_start:.3f}s 已在成片末尾（{derived:.3f}s）之后，永远不会显示", where)
+
+            # 文字放不放得下，是纯算术，不需要先渲一遍。渲染器遇到放不下的块
+            # 会直接裁掉上下两头（``text._composite_clipped``），屏幕上看着
+            # 像「字被切了」，但日志、体检、退出码全是绿的——所以在这里先算。
+            style = shotlist.styles.get(seg.style) or TextStyle()
+            lines, block_h = estimate_text_block(seg.text, style, shotlist.canvas)
+            if lines and block_h > shotlist.canvas.height:
+                fit_font = max(8, int(float(style.font_height_px) *
+                                      shotlist.canvas.height / block_h * 0.92))
+                err("E062",
+                    f"这段文字折行后约 {lines} 行、{block_h:.0f}px 高，"
+                    f"画布只有 {shotlist.canvas.height}px：上下会被切掉 "
+                    f"{block_h - shotlist.canvas.height:.0f}px。"
+                    f"把 font_height_px 调到 {fit_font}px 左右，"
+                    f"或者设 max_chars_per_line、拆成两条", where)
+            elif lines and block_h > shotlist.canvas.height * 0.88:
+                warn("W050",
+                     f"这段文字折行后约 {lines} 行、{block_h:.0f}px 高，"
+                     f"占掉画布 {block_h / shotlist.canvas.height * 100:.0f}% 的高度"
+                     f"——再多几个字就会被切", where)
 
     # --- 叠加层 / 音频 ---
     # 这两层都没有"连续性"概念：放哪儿就在哪儿。但「放在片尾之后」等于放了个空气——

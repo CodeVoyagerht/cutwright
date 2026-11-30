@@ -324,6 +324,8 @@ def cmd_build(args: argparse.Namespace) -> int:
     if not args.json and not args.dry_run:
         # 人读模式下每切完一镜报一行；--json 时闭嘴，免得把日志混进管道。
         options["on_progress"] = _watch_progress(len(tl.clips))
+        # 后端有几句话不只是给日志看的（「开始合成成片」这种），也打到终端。
+        options["on_note"] = _err
     backend = get_backend(args.backend, options=options)
 
     if not backend.available() and not args.dry_run:

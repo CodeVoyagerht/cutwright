@@ -375,3 +375,29 @@ class BuildSummaryTest(unittest.TestCase):
             self.assertIn(f"[{i}/3]", out)
         self.assertIn("已用", out)
         self.assertIn("剩约", out)          # 三镜足够给出一次估算
+
+    def test_compose_step_is_announced(self) -> None:
+        """切片切完到成片出炉之间是最慢的一段，得先说一声在做什麼。"""
+        code, out = self._build()
+        self.assertEqual(code, 0, out[-800:])
+        self.assertIn("合成成片", out)
+        self.assertIn("完成:", out)
+        self.assertIn("切片", out)
+        self.assertIn("合成", out)
+
+    def test_timings_are_in_json(self) -> None:
+        """耗时拆成「切片 / 合成」两段进 JSON，调优时才有据可依。"""
+        import json as _json
+
+        shotlist = os.path.join(self.root, "shotlist.json")
+        _write_shotlist(shotlist, self.materials, [
+            {"act": "a", "shot": "01", "file": "a.mp4",
+             "src_start": 0.0, "src_dur": 1.0, "tl_start": 0.0},
+        ], self.bgm)
+        code, out = _run_cli(["build", shotlist, "-o", self.out_dir, "--json"])
+        self.assertEqual(code, 0, out[-800:])
+        payload = _json.loads(out[out.index("{"):out.rindex("}") + 1])
+        timings = payload["result"]["data"]["timings"]
+        self.assertIn("segments", timings)
+        self.assertIn("compose", timings)
+        self.assertGreaterEqual(timings["compose"], 0.0)

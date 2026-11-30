@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import os
 import shlex
 import threading
@@ -164,6 +165,9 @@ class FFmpegBackend(Backend):
 
         started = time.time()
         self.ensure_out_dir(out_dir)
+        lock_error = _lock_out_dir(out_dir)
+        if lock_error:
+            return BuildResult(backend=self.name, ok=False, error=lock_error)
         build_dir = os.path.join(out_dir, "_build")
         text_dir = os.path.join(out_dir, "text")
         os.makedirs(build_dir, exist_ok=True)
@@ -184,18 +188,25 @@ class FFmpegBackend(Backend):
                        f"{width}x{height} @ {fps:g}fps, 时长 {total:.3f}s")
 
             segments = self._render_segments(timeline, build_dir, width, height, fps)
+            segments_done = time.time()
             base = self._concat_segments(segments, build_dir)
             ambient = self._build_ambient(timeline, build_dir, warnings)
             texts = self._render_texts(timeline, text_dir, width, height)
             overlays = self._collect_overlays(timeline, warnings)
 
             film = os.path.abspath(os.path.join(out_dir, f"{timeline.name}.mp4"))
+            self._announce("合成成片：整片重编码一次（长片里最慢的一步，没有进度条）")
+            compose_started = time.time()
             self._compose(base, film, total, fps, texts, overlays, ambient,
                           timeline, warnings)
+            compose_seconds = time.time() - compose_started
             # 收尾日志必须在关掉句柄之前写，否则就是对已关闭文件写入（ValueError）。
             # 放在 try 里而不是 try/finally 之后，是因为计时也要覆盖到收尾这一步。
             elapsed = time.time() - started
-            self._note(f"完成: {film} ({elapsed:.1f}s)")
+            self._announce(
+                f"完成: {film} ({elapsed:.1f}s，切片 {segments_done - started:.1f}s"
+                f" / 合成 {compose_seconds:.1f}s)"
+            )
         finally:
             self._log_handle.close()
 
@@ -210,6 +221,10 @@ class FFmpegBackend(Backend):
                 "shots": len(timeline.clips),
                 "log_path": log_path,
                 "render_seconds": round(elapsed, 2),
+                "timings": {
+                    "segments": round(segments_done - started, 2),
+                    "compose": round(compose_seconds, 2),
+                },
                 "resolution": [width, height],
                 "fps": fps,
                 "texts": len(texts),
@@ -490,6 +505,7 @@ class FFmpegBackend(Backend):
         else:
             source_args = ["-ss", _f(clip.src_in), "-t", _f(clip.src_dur),
                            "-i", clip.source]
+        tmp_path = _part_path(out_path)
         cmd = [
             self.paths.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
             *source_args,
@@ -499,10 +515,10 @@ class FFmpegBackend(Backend):
             "-pix_fmt", "yuv420p",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
             "-r", _f(fps), "-g", str(max(1, int(round(fps * 2)))),
-            _part_path(out_path),
+            tmp_path,
         ]
         try:
-            self._run_atomic(cmd, _part_path(out_path), out_path)
+            self._run_atomic(cmd, tmp_path, out_path)
         except FFmpegError as exc:
             # 附带镜头序号往上抛：不带序号的话，40 个镜头里坏一个只能靠猜。
             raise SegmentError(exc.cmd, exc.code, exc.stderr,
@@ -1123,9 +1139,13 @@ class FFmpegBackend(Backend):
             raise
         try:
             os.replace(tmp_path, final_path)
-        except OSError:
+        except OSError as exc:
             _discard(tmp_path)
-            raise
+            raise FFmpegError(
+                cmd, 1,
+                "写缓存切片失败（%s）：%s 可能正被别的进程占用。"
+                "等另一个构建结束，或换一个 -o 目录。"
+                % (exc.__class__.__name__, final_path)) from exc
         return out
 
     def _note(self, message: str) -> None:
@@ -1139,6 +1159,20 @@ class FFmpegBackend(Backend):
             with lock:
                 handle.write(message + "\n")
                 handle.flush()
+
+    def _announce(self, message: str) -> None:
+        """写日志，同时（若挂了 ``on_note``）让 CLI 把它打到终端。
+
+        有些话不只是给日志看的：比如「开始合成成片」——这一步要整片重编码，
+        长片要等好几分钟，之前这段时间终端上一点动静都没有。
+        """
+        self._note(message)
+        callback = self.options.get("on_note")
+        if callable(callback):
+            try:
+                callback(message)
+            except Exception as exc:      # noqa: BLE001 - 打日志失败不该影响渲染
+                self._note(f"on_note 回调异常（已忽略）: {type(exc).__name__}: {exc}")
 
     def _cleanup(self, build_dir: str) -> None:
         import shutil
@@ -1198,10 +1232,84 @@ def _discard(path: str) -> None:
         pass
 
 
+# 同一次构建里切片是并行的，计数器保证临时文件名互不相同。
+_PART_COUNTER = itertools.count(1)
+
+
+# 同一条片子的两个构建进程写同一个输出目录时，切片缓存是安全的（临时文件名带 pid 与
+# 序号、改名是原子的），但最后的 compose 落在同一个 ``<name>.mp4`` 上——两个 ffmpeg
+# 同时写一个文件，成品会变成「Invalid NAL unit size」。这里给输出目录加一把软锁：
+# 拿不到就明确拒绝，别让用户事后才发现片子是坏的。
+_OUT_LOCKS = {}
+
+
+def _lock_out_dir(out_dir: str) -> str:
+    """给输出目录加锁，返回空串表示拿到；否则返回给人看的拒绝理由。
+
+    用操作系统的文件锁，不靠 pid 判断：进程被 kill 时锁由内核释放，下一次构建
+    自然能拿到；而「先写 pid、再检查 pid 还活着」在 pid 复用或僵尸进程上会误判。
+    """
+    import atexit
+
+    if out_dir in _OUT_LOCKS:
+        return ""
+    path = os.path.join(out_dir, ".cutwright.lock")
+    try:
+        handle = open(path, "a+", encoding="utf-8")
+    except OSError as exc:
+        return "输出目录不可写：%s" % exc
+    try:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write("cutwright\n")
+            handle.flush()
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return ("输出目录正被另一个构建使用。等它结束，或换一个 -o 目录——"
+                "两个进程同时往一个成片文件里写，出来的是坏文件。")
+    _OUT_LOCKS[out_dir] = handle
+
+    def _release(target=out_dir, locked=handle, lock_path=path):
+        _OUT_LOCKS.pop(target, None)
+        try:
+            locked.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(locked.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(locked.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            locked.close()
+        except OSError:
+            pass
+        try:
+            os.remove(lock_path)
+        except OSError:
+            pass
+
+    atexit.register(_release)
+    return ""
+
+
 def _part_path(path: str) -> str:
-    """临时文件名。保留 ``.mp4`` 后缀——ffmpeg 靠后缀选封装器。"""
+    """临时文件名。保留 ``.mp4`` 后缀——ffmpeg 靠后缀选封装器。
+
+    文件名里带 pid 与序号：两个 cutwright 进程同时渲同一份分镜表时，目标路径
+    与切片摘要都一样，若临时文件名也相同，先完成的那个把文件改走之后，另一个
+    会在 ``os.replace`` 上撞 ``FileNotFoundError``（实测两个进程双双退出 1）。
+    """
     base, ext = os.path.splitext(path)
-    return f"{base}.part{ext or '.mp4'}"
+    return f"{base}.part.{os.getpid()}.{next(_PART_COUNTER)}{ext or '.mp4'}"
 
 
 # 残留临时文件多久算「上一次留下的」：同一条片子被并行跑两次时，另一个进程

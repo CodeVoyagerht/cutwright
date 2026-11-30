@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import shutil
+import sys
 import tempfile
 import time
 import unittest
@@ -24,6 +25,7 @@ from PIL import Image, ImageDraw
 
 from cutwright import config, media
 from cutwright.backends.base import BACKENDS
+from cutwright.backends import ffmpeg
 from cutwright.backends.ffmpeg import FFmpegBackend, SegmentError
 from cutwright.config import Paths
 from cutwright.schema import Canvas, Shotlist
@@ -931,6 +933,72 @@ class FFmpegBuildTest(unittest.TestCase):
                                options={"keep_temp": True}).build(timeline, out_dir)
         self.assertTrue(result.ok, msg=result.error)
         self.assertFalse(result.data["ambient"], "静帧没有原声，不该凭空造一条环境声")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class OutDirLockTest(unittest.TestCase):
+    """两个构建写同一个输出目录：后面的必须被挡住，而不是写出坏文件。
+
+    真实的坏法：两个 ffmpeg 同时写 ``<name>.mp4``，成品是
+    ``Invalid NAL unit size``——文件名对、时长对、就是播不了。
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.scratch = _make_scratch("cutwright_lock")
+        cls.paths = Paths(ffmpeg=FFMPEG, ffprobe=FFPROBE)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.scratch, ignore_errors=True)
+
+    def _missing_clip_timeline(self) -> Timeline:
+        """一个不存在的素材：只要能走到加锁那一步就够，不必真渲。"""
+        return _timeline_from_clips([os.path.join(self.scratch, "missing.mp4")])
+
+    def test_lock_file_is_removed_after_build(self):
+        out = os.path.join(self.scratch, "clean_out")
+        clip = os.path.join(self.scratch, "tiny.mp4")
+        media.run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
+                   "-f", "lavfi", "-i", "color=c=gray:s=64x36:r=30:d=0.5",
+                   "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                   clip])
+        result = FFmpegBackend(paths=self.paths).build(
+            _timeline_from_clips([clip]), out)
+        self.assertTrue(result.ok, result.error)
+        self.assertNotIn(".cutwright.lock", os.listdir(out),
+                         "构建结束必须把锁文件收掉，否则每次都要人来删")
+
+    def test_second_process_is_refused_while_first_holds_the_lock(self):
+        out = os.path.join(self.scratch, "busy_out")
+        os.makedirs(out)
+        holder = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sys, time; sys.path.insert(0, %r);"
+             "from cutwright.backends import ffmpeg;"
+             "err = ffmpeg._lock_out_dir(%r);"
+             "print('HELD' if not err else err, flush=True);"
+             "time.sleep(30)" % (os.path.join(_repo_root(), "src"), out)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            line = holder.stdout.readline().decode("utf-8", "replace").strip()
+            self.assertEqual(line, "HELD", "子进程没拿到锁：%s" % line)
+            result = FFmpegBackend(paths=self.paths).build(
+                self._missing_clip_timeline(), out)
+        finally:
+            holder.kill()
+            holder.wait(timeout=30)
+        self.assertFalse(result.ok)
+        self.assertIn("正被另一个构建使用", result.error or "")
+
+    def test_part_paths_are_unique_across_calls(self):
+        first = ffmpeg._part_path(os.path.join(self.scratch, "seg_a.mp4"))
+        second = ffmpeg._part_path(os.path.join(self.scratch, "seg_a.mp4"))
+        self.assertNotEqual(first, second,
+                            "同名临时文件会让并发的两个进程互相把文件改走")
 
 
 if __name__ == "__main__":

@@ -13,8 +13,10 @@
   `%APPDATA%\cutwright\agent.json`），以及用户有没有配可用的视觉模型。三档是
   `vision-native`（自己看得见）/ `vision-proxy`（靠外部视觉模型转述）/ `blind`
   （只做确定性检查，目视结论交给用户），每档都给出可执行的 `advice`。没声明 + 没配
-  视觉模型时老实落到 `blind` 并说明原因，不猜。新增 `src/cutwright/capabilities.py`
-  与 `tests/test_capabilities.py`（17 例）。
+  视觉模型时老实落到 `blind` 并说明原因，不猜。宿主能直接报时用
+  `CUTWRIGHT_MODEL` / `CUTWRIGHT_MODEL_VISION` 两个环境变量，优先级是
+  **命令行 > 声明文件 > 环境变量**；`doctor` 第一屏也会打印当前档位与外部视觉来源。
+  新增 `src/cutwright/capabilities.py` 与 `tests/test_capabilities.py`（20 例）。
 
 - **接入自己的大模型（尤其是多模态）**（`cutwright models` / `cutwright vision`）。
   最常见的组合是「语言模型一般、但手上有个很强的多模态模型」，这种情况不该整体换 agent，

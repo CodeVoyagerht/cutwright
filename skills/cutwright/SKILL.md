@@ -65,6 +65,9 @@ cutwright capability --model <模型名> --vision native --save     # 我自己�
 cutwright capability --model <模型名> --vision none   --save     # 我看不见
 ```
 
+如果宿主能直接报（`CUTWRIGHT_MODEL` / `CUTWRIGHT_MODEL_VISION=native|none`），就不用写
+声明文件——优先级是「命令行 > 声明文件 > 环境变量」。
+
 **用户语言模型一般、但有多模态模型**——别换 agent，把眼睛接上就行：
 
 ```bash

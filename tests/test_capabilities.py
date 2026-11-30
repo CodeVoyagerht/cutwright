@@ -109,6 +109,40 @@ class DeclareTest(unittest.TestCase):
         self.assertTrue(any("不一致" in note for note in cap.notes))
 
 
+class EnvHintTest(unittest.TestCase):
+    """宿主如果能直接报，就别逼用户写声明文件。"""
+
+    def _resolve(self, tmp, env):
+        with mock.patch.dict(os.environ, env, clear=False):
+            return capabilities.resolve(
+                models_path=os.path.join(tmp, "absent.json"),
+                state_path_override=os.path.join(tmp, "agent.json"))
+
+    def test_env_model_and_vision_are_enough(self):
+        with tmpdir("cap-env-hint") as tmp:
+            cap = self._resolve(tmp, {capabilities.ENV_MODEL: "env-model",
+                                      capabilities.ENV_VISION: "native"})
+        self.assertEqual(cap.tier, capabilities.TIER_NATIVE)
+        self.assertEqual(cap.model, "env-model")
+        self.assertTrue(any("环境变量" in note for note in cap.notes))
+
+    def test_env_vision_none_is_blind_without_provider(self):
+        with tmpdir("cap-env-none") as tmp:
+            cap = self._resolve(tmp, {capabilities.ENV_VISION: "none"})
+        self.assertEqual(cap.tier, capabilities.TIER_BLIND)
+
+    def test_declared_state_wins_over_env_hint(self):
+        with tmpdir("cap-state-wins") as tmp:
+            path = os.path.join(tmp, "agent.json")
+            capabilities.declare("declared-model", True, path=path)
+            with mock.patch.dict(os.environ, {capabilities.ENV_VISION: "none"}, clear=False):
+                cap = capabilities.resolve(
+                    models_path=os.path.join(tmp, "absent.json"),
+                    state_path_override=path)
+        self.assertEqual(cap.tier, capabilities.TIER_NATIVE)
+        self.assertEqual(cap.model, "declared-model")
+
+
 class LocalToolsTest(unittest.TestCase):
     def test_four_local_capabilities_are_boolean(self):
         with tmpdir("cap-local") as tmp:

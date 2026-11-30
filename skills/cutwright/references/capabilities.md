@@ -58,6 +58,25 @@ cutwright capability --json | jq '{tier, model, vision_provider}'
 文件坏了（半截 JSON、权限不对）不会让 `doctor` 崩：当作「没声明」并在 `notes` 里说明。
 **别把 `native_vision` 猜成 true**——猜错的代价是它开始编造画面细节，比承认看不见糟得多。
 
+### 宿主能直接报，就别让人写文件
+
+装 agent 的脚本、或知道模型名的宿主，用两个环境变量把事实传进来即可：
+
+| 变量 | 值 | 作用 |
+| --- | --- | --- |
+| `CUTWRIGHT_MODEL` | 模型名 | 填 `model`（声明文件里的同名值优先） |
+| `CUTWRIGHT_MODEL_VISION` | `native`/`1`/`true`/`yes`/`on` 或 `none`/`0`/`false`/`no`/`off` | 直接给出「收不收图」 |
+
+优先级：**命令行参数 > 声明文件 > 环境变量**。环境变量生效时 `notes` 里会写明来源，
+`capability --json` 里能查到，不会出现「不知道为什么是这一档」。
+
+`doctor` 也会打这一行：
+
+```
+cutwright 0.1.0  ·  Python 3.12.14  ·  win32
+视觉能力  vision-proxy —— 外部视觉（宿主看不见，靠 cutwright vision 转述）（main / gpt-4o-mini）
+```
+
 ## 三、接入自己的模型
 
 最常见的组合：**语言模型一般（写文案、排结构够用），但手上有个很强的多模态模型**。

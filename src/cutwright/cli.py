@@ -96,7 +96,10 @@ def _load(path: str) -> Shotlist:
 # doctor
 # --------------------------------------------------------------------------- #
 def cmd_doctor(args: argparse.Namespace) -> int:
+    from . import capabilities as caps
+
     paths = config.discover()
+    capability = caps.resolve(paths=paths)
     data = {
         "version": __version__,
         "python": sys.version.split()[0],
@@ -104,6 +107,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "platform": sys.platform,
         "paths": paths.as_dict(),
         "backends": available_backends(paths),
+        "capability": capability.to_dict(),
     }
     if paths.ffmpeg:
         try:
@@ -116,6 +120,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         return 0
 
     print(f"cutwright {__version__}  ·  Python {data['python']}  ·  {sys.platform}")
+    print(f"视觉能力  {capability.tier} —— {capability.label}"
+          + (f"  （{capability.vision_provider} / {capability.vision_model}）"
+             if capability.vision_provider else ""))
     print("\n外部程序")
     for key, label in (("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe"),
                        ("jianying_install", "剪映安装目录"),

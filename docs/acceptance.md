@@ -207,7 +207,7 @@ cutwright build real-11-13.json -o out
 
 ```
 python -m unittest discover -s tests -t .
-Ran 389 tests in 78.273s
+Ran 392 tests in 52.499s
 OK (skipped=2)
 ```
 
@@ -285,7 +285,18 @@ $ cutwright capability --model small-llm --vision none --save
   外部视觉  main / test-vl
 ```
 
-**④ 接口不通时的说法**（本机到 `api.example.com` 不通，正好验错误路径）
+**④ 宿主直接报（不写声明文件）**
+
+```
+$ CUTWRIGHT_MODEL=host-vl-model CUTWRIGHT_MODEL_VISION=native cutwright capability
+注意: 视觉能力来自环境变量 CUTWRIGHT_MODEL_VISION=native
+视觉能力: vision-native —— 原生视觉（宿主模型自己看得见画面）
+  宿主模型  host-vl-model
+```
+
+`doctor` 第一屏也会打当前档位：`视觉能力  blind —— 看不见（没有任何视觉能力）`。
+
+**⑤ 接口不通时的说法**（本机到 `api.example.com` 不通，正好验错误路径）
 
 ```
 $ cutwright models test main

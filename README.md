@@ -252,6 +252,10 @@ cutwright capability --model small-llm --vision none --save  # 我看不见
 | `vision-proxy` | 宿主看不见，但配了视觉模型 | 先 `cutwright vision` 拿文字，再按文字决策 |
 | `blind` | 两头都没有 | 只做 validate / plan / qc；目视结论交给用户 |
 
+宿主如果能直接报能力，就不必写声明文件：`CUTWRIGHT_MODEL` 给模型名、
+`CUTWRIGHT_MODEL_VISION=native|none` 给「收不收图」。优先级是
+**命令行 > 声明文件 > 环境变量**，`doctor` 第一屏也会打印当前档位。
+
 **语言模型一般、但手上有多模态模型**——不用换 agent，把眼睛接上：
 
 ```bash
@@ -321,10 +325,10 @@ key 只从环境变量或用户自己的 `%APPDATA%\cutwright\models.json` 读�
 python -m unittest discover -s tests -t .
 ```
 
-389 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
+392 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
 而不是 fail——CI 上的 `windows-latest` 有 ffmpeg，本地没装的开发者也不该被卡住。
 
-这台机器上的实测记录（doctor / validate / plan / build / qc / 剪映草稿 / 389 个用例）
+这台机器上的实测记录（doctor / validate / plan / build / qc / 剪映草稿 / 392 个用例）
 都在 [docs/acceptance.md](docs/acceptance.md)，包括**哪些是未验收项**。
 
 契约测试（`tests/test_cli_contract.py`）锁死的是**机器可读的部分**：`--json` 的字段、

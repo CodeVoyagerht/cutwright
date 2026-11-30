@@ -25,6 +25,13 @@ from . import config, models
 
 STATE_ENV = "CUTWRIGHT_AGENT_STATE"
 
+#: 宿主如果能直接报「我是谁、我看不看得见」，就不用写声明文件。装 agent 的脚本、
+#: 或 DSH 这类知道模型名的宿主，把这两个环境变量传进来即可。
+ENV_MODEL = "CUTWRIGHT_MODEL"
+ENV_VISION = "CUTWRIGHT_MODEL_VISION"
+_TRUE = ("1", "true", "yes", "on", "native")
+_FALSE = ("0", "false", "no", "off", "none")
+
 TIER_NATIVE = "vision-native"
 TIER_PROXY = "vision-proxy"
 TIER_BLIND = "blind"
@@ -198,9 +205,17 @@ def resolve(model: str = "", native_vision: Optional[bool] = None, *,
     notes: List[str] = []
     if state.note:
         notes.append(state.note)
-    actual_model = (model or state.model or "").strip()
+    actual_model = (model or state.model or os.environ.get(ENV_MODEL, "")).strip()
     if native_vision is None:
         native_vision = state.native_vision
+    if native_vision is None:
+        hint = (os.environ.get(ENV_VISION) or "").strip().lower()
+        if hint in _TRUE:
+            native_vision = True
+            notes.append("视觉能力来自环境变量 %s=%s" % (ENV_VISION, hint))
+        elif hint in _FALSE:
+            native_vision = False
+            notes.append("视觉能力来自环境变量 %s=%s" % (ENV_VISION, hint))
     elif state.native_vision is not None and bool(native_vision) != state.native_vision:
         notes.append("本次参数与上次声明不一致（上一次 native_vision=%s），按本次的算。"
                      % state.native_vision)

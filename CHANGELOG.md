@@ -5,6 +5,32 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **能力档位：先摸清「手里有什么牌」**（`cutwright capability`）。同样的技能，配一个能看
+  图的模型和配一个看不见的模型，产出差得远——差的不是提示词，是它到底有没有看。现在档位
+  由两件事现算：宿主声明自己收不收图片（`--model X --vision native|none --save`，存
+  `%APPDATA%\cutwright\agent.json`），以及用户有没有配可用的视觉模型。三档是
+  `vision-native`（自己看得见）/ `vision-proxy`（靠外部视觉模型转述）/ `blind`
+  （只做确定性检查，目视结论交给用户），每档都给出可执行的 `advice`。没声明 + 没配
+  视觉模型时老实落到 `blind` 并说明原因，不猜。新增 `src/cutwright/capabilities.py`
+  与 `tests/test_capabilities.py`（17 例）。
+
+- **接入自己的大模型（尤其是多模态）**（`cutwright models` / `cutwright vision`）。
+  最常见的组合是「语言模型一般、但手上有个很强的多模态模型」，这种情况不该整体换 agent，
+  只把眼睛接上：`models add main --base-url … --api-key-env … --vision-model …` →
+  `models test` → `vision f1.png f2.png --prompt "…"`。密钥环境变量优先于文件，文件落
+  `%APPDATA%\cutwright\models.json` 并 `chmod 600`；`list` / `--json` / 日志里只出现
+  `****后四位`。`vision` 一次最多 8 张、单张超 8MB 直接报错并给缩图命令，401/403/404/429
+  各自翻译成「下一步做什么」。新增 `src/cutwright/models.py`、`src/cutwright/vision.py`
+  与 `tests/test_models.py`（19 例）、`tests/test_vision.py`（19 例，全部 mock 掉
+  `_post_json`，不发真请求）。
+
+- **技能补两节**：`skills/cutwright/SKILL.md` 新增「先摸清手里的牌（三档）」与三条硬规矩
+  （画面结论必须有来源、`vision` 说看不清就是看不清、档位变了要重跑），命令速查补
+  `capability` / `models` / `vision`；新增 `references/capabilities.md`（判定表、配置
+  落点、密钥优先级、HTTP 错误码对照、三档自检清单、常见问题）。
+
 ### 修复
 
 - **旁白与音效被整段丢掉，成片连音轨都没有**：混音只收 `kind == "music"`，而

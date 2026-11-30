@@ -207,7 +207,7 @@ cutwright build real-11-13.json -o out
 
 ```
 python -m unittest discover -s tests -t .
-Ran 340 tests in 71.043s
+Ran 389 tests in 78.273s
 OK (skipped=2)
 ```
 
@@ -251,3 +251,53 @@ cutwright qc shotlist.json --mp4 "out\长夜名单 第1集.mp4" → 24 项全过
 - ffmpeg 自动发现找不到时，`doctor` 会说清楚缺什么，`build` 不会半途炸；
 - 剪映那条线需要 Windows + 剪映 11.6 的 `videoeditor.dll`，别的平台会明确报不可用；
 - 字体按候选列表探测，找不到就省略描边并在报告里记 warning，不会写出失效的绝对路径。
+
+## 11. 能力档位与外部视觉（本机实测）
+
+三条命令都在本机真跑过，配置写到临时目录（`CUTWRIGHT_AGENT_STATE` /
+`CUTWRIGHT_MODELS` 指过去），没有碰用户主目录。
+
+**① 什么都没声明**
+
+```
+$ cutwright capability
+注意: 还没声明过模型能力（`cutwright capability --vision native|none --save`），也没有配视觉模型——按看不见处理。
+视觉能力: blind —— 看不见（没有任何视觉能力）
+  宿主模型  未声明（`cutwright capability --model <名> --vision native|none --save`）
+  外部视觉  没配（`cutwright models add main --base-url ... --vision-model ...`）
+  本地工具  ffmpeg ✓  ffprobe ✓  jianying ✓  resolve ✓
+```
+
+**② 声明自己看得见**
+
+```
+$ cutwright capability --model deepseek-v4 --vision native --save
+视觉能力: vision-native —— 原生视觉（宿主模型自己看得见画面）
+  宿主模型  deepseek-v4（2026-11-30T14:40:56 声明）
+```
+
+**③ 声明看不见 + 配了视觉模型 → 外部视觉**
+
+```
+$ cutwright capability --model small-llm --vision none --save
+注意: 外部视觉: main / test-vl
+视觉能力: vision-proxy —— 外部视觉（宿主看不见，靠 cutwright vision 转述）
+  外部视觉  main / test-vl
+```
+
+**④ 接口不通时的说法**（本机到 `api.example.com` 不通，正好验错误路径）
+
+```
+$ cutwright models test main
+[FAIL] main：连不上 https://api.example.com/v1/chat/completions：
+[Errno 11001] getaddrinfo failed。检查 base_url 是否要带 /v1、公司网络是否要代理。
+
+$ cutwright vision docs/images/import-style.jpg
+看不了：连不上 https://api.example.com/v1/chat/completions：…（同上）
+```
+
+这两种情况都退出 1，`--json` 里是 `{"ok": false, "error": …}`。
+
+**没验的部分**：真实厂商端点的成功回包（本机没有可用的多模态 key）。请求体形状与回包
+解析由 `tests/test_vision.py` 的 19 个用例覆盖（mock 掉 `_post_json`），但「某家真实
+服务返回什么」没有实测——这条如实记为未验收项。

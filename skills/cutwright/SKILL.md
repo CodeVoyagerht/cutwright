@@ -41,6 +41,45 @@ metadata:
 4. **素材缺失就明说缺哪几个文件**，不要用占位符糊过去——渲染会成功，片子是废的。
 5. **写完分镜表一定要 `plan` 看一遍统计**。镜头数、平均镜长、分幕时长，这三个数字
    不对，后面全白干。
+6. **先 `capability` 再动画面判断**。看不见就说看不见，别用"应该"代替"我看到"。
+
+## 先摸清手里的牌（三档）
+
+同一个技能，配「能看图的模型」和「看不见的模型」，产出差得远——差的不是提示词，
+是**它到底有没有看**。开场先问一次：
+
+```bash
+cutwright capability                  # 我这一档能干什么、不许干什么
+```
+
+| 档位 | 什么时候是这一档 | 允许 | 禁止 |
+| --- | --- | --- | --- |
+| `vision-native` | 宿主模型自己收得进图片 | 抽帧直接看，按看到的调构图/字幕位置/节奏 | 看都没看就描述画面 |
+| `vision-proxy` | 宿主看不见，但用户配了视觉模型 | 先 `cutwright vision` 拿文字，再按文字决策 | 跳过转述、直接想象画面 |
+| `blind` | 两头都没有 | 只做 validate / plan / qc 这些确定性的检查 | 说"我看过了"、替用户判断构图和色调 |
+
+**声明一次，后面都算数**（写在 `%APPDATA%\cutwright\agent.json`）：
+
+```bash
+cutwright capability --model <模型名> --vision native --save     # 我自己能看图
+cutwright capability --model <模型名> --vision none   --save     # 我看不见
+```
+
+**用户语言模型一般、但有多模态模型**——别换 agent，把眼睛接上就行：
+
+```bash
+cutwright models add main --base-url https://api.openai.com/v1 \
+  --api-key-env OPENAI_API_KEY --vision-model gpt-4o-mini
+cutwright models test main                       # 发一张 1×1 的图，看通不通
+cutwright vision f1.png f2.png --prompt "字幕有没有压住人脸？"   # 借它的眼睛
+```
+
+三条硬规矩：
+
+- **画面结论必须有来源**：自己看到的、`vision` 返回的文字、或者用户确认的。三者都不是，
+  就说"我没看"。
+- **`vision` 的回答也要挑刺**：它说"看不清"就是看不清，不要替它补全。
+- **档位变了要重跑** `capability`——它每次都按当前配置现算，不缓存结论。
 
 ## 工作流 A：从素材到成片
 
@@ -162,6 +201,10 @@ cutwright build shotlist.json -o out               # ④ 出片（或 -b jianyin
 | `index <素材目录> -o idx.json` | 扫素材：按文件名打标签、量可用时长 |
 | `story <剧本> --index idx.json -o s.json` | 剧本 → 分镜表，打印分场报告 |
 | `import <草稿目录> -o s.json` | 剪映草稿 → 分镜表（`--plain-only` 表示绝不加载 dll） |
+| `capability [--json]` | 我现在能「看」到什么程度（native / proxy / blind）+ 该怎么干 |
+| `capability --model X --vision native\|none --save` | 把「我是谁、看不看得见」记下来 |
+| `models list\|add\|use\|remove\|test` | 接入自己的模型（多模态也行），key 走环境变量 |
+| `vision f1.png f2.png --prompt "…"` | 借外部视觉模型描述画面（最多 8 张） |
 
 `build` 的提速选项：`--fast`（= `--opt preview=true`，低码率快编一版看节奏；**结尾会提醒
 别拿去交付**）、`--opt jobs=4`（多镜并行）、`--dry-run`（只列每段切片的来源/入点/时长，
@@ -224,6 +267,7 @@ cutwright build shotlist.json -o out               # ④ 出片（或 -b jianyin
 - [references/screenplay-schema.md](references/screenplay-schema.md) —— 剧本/素材索引字段、S0xx 校验码、排片三规则
 - [references/story-workflow.md](references/story-workflow.md) —— 短剧产线四步、素材命名、验收清单、坑
 - [references/backends.md](references/backends.md) —— 三个后端的选项、产物结构、依赖矩阵
+- [references/capabilities.md](references/capabilities.md) —— 三档判定、接入自带多模态模型、密钥与错误码
 - [references/troubleshooting.md](references/troubleshooting.md) —— 报错原文 → 原因 → 处理
 - `scripts/verify.py` —— 一步跑完 validate + plan + qc，退出码即结论（CI 与 agent 都用它）
 - `scripts/install.py` —— 把本技能装到 DSH / Claude Code / Cursor / Codex / Gemini 的 skill 目录

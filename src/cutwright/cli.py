@@ -7,7 +7,9 @@
 * 退出码说真话：0 = 可以继续，1 = 有 error 级问题，2 = 用法错误。
 
 子命令：``doctor`` / ``backends`` / ``validate`` / ``plan`` / ``build`` /
-``qc`` / ``init``。``build`` 是唯一有副作用的命令，其余全是只读。
+``qc`` / ``init`` / ``index`` / ``story`` / ``import`` / ``capability`` /
+``models`` / ``vision``。``build`` / ``models`` / ``capability --save`` 有副作用，
+其余全是只读。
 """
 from __future__ import annotations
 
@@ -673,6 +675,166 @@ def cmd_import(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# 能力档位 / 模型接入 / 看图
+# --------------------------------------------------------------------------- #
+def cmd_capability(args: argparse.Namespace) -> int:
+    from . import capabilities as caps
+
+    native: Optional[bool] = None
+    if args.vision == "native":
+        native = True
+    elif args.vision == "none":
+        native = False
+    if args.save:
+        if not args.model:
+            raise SystemExit("--save 要一起给 --model（声明的是「哪个模型 + 看不看得见」）")
+        if native is None:
+            raise SystemExit("--save 要一起给 --vision native|none")
+        caps.declare(args.model, native, note=args.note or "")
+    capability = caps.resolve(model=args.model or "", native_vision=native)
+
+    if args.json:
+        _print_json(capability.to_dict())
+        return 0
+    print(f"视觉能力: {capability.tier} —— {capability.label}")
+    if capability.model:
+        when = f"（{capability.declared_at} 声明）" if capability.declared_at else ""
+        print(f"  宿主模型  {capability.model}{when}")
+    else:
+        print("  宿主模型  未声明（`cutwright capability --model <名> --vision native|none --save`）")
+    if capability.vision_provider:
+        print(f"  外部视觉  {capability.vision_provider} / {capability.vision_model}")
+    else:
+        print("  外部视觉  没配（`cutwright models add main --base-url ... --vision-model ...`）")
+    local = capability.local
+    marks = ["%s %s" % (name, "✓" if ok else "✗") for name, ok in local.items()]
+    print("  本地工具  " + "  ".join(marks))
+    for note in capability.notes:
+        _err(f"注意: {note}")
+    print("  该怎么干:")
+    for line in capability.advice():
+        print(f"    - {line}")
+    return 0
+
+
+def cmd_models(args: argparse.Namespace) -> int:
+    from . import models as models_mod
+    from . import vision as vision_mod
+
+    try:
+        cfg = models_mod.load()
+    except models_mod.ModelsError as error:
+        if args.json:
+            _print_json({"ok": False, "error": str(error)})
+        else:
+            _err(str(error))
+        return 1
+
+    action = args.action
+    if action == "list":
+        if args.json:
+            _print_json(dict(cfg.masked(), ok=True))
+            return 0
+        print("模型配置: " + models_mod.models_path())
+        if not cfg.providers:
+            print("  （还没配过。示例：cutwright models add main --base-url "
+                  "https://api.openai.com/v1 --api-key-env OPENAI_API_KEY "
+                  "--vision-model gpt-4o-mini）")
+            return 0
+        for line in models_mod.describe_sources(cfg):
+            print("  " + line)
+        print("  * = active；有视觉模型且有 key 才能被 `cutwright vision` 用")
+        return 0
+
+    if action == "add":
+        existing = cfg.providers.get(args.name)
+        provider = models_mod.Provider(
+            name=args.name,
+            kind=args.kind or (existing.kind if existing else models_mod.KIND_OPENAI),
+            base_url=args.base_url or (existing.base_url if existing else ""),
+            api_key_env=(args.api_key_env if args.api_key_env is not None
+                         else (existing.api_key_env if existing else "")),
+            api_key=(args.api_key if args.api_key is not None
+                     else (existing.api_key if existing else "")),
+            vision_model=(args.vision_model if args.vision_model is not None
+                          else (existing.vision_model if existing else "")),
+            text_model=(args.text_model if args.text_model is not None
+                        else (existing.text_model if existing else "")),
+            note=args.note or (existing.note if existing else ""),
+        )
+        try:
+            cfg.add(provider, activate=args.activate)
+            models_mod.save(cfg)
+        except models_mod.ModelsError as error:
+            if args.json:
+                _print_json({"ok": False, "error": str(error)})
+            else:
+                _err(str(error))
+            return 1
+        if args.json:
+            _print_json({"ok": True, "path": models_mod.models_path(),
+                         "provider": provider.masked(), "active": cfg.active})
+            return 0
+        print(f"已写入 {models_mod.models_path()}：{provider.name}"
+              + ("（active）" if cfg.active == provider.name else ""))
+        if not provider.key():
+            _err("注意: 还没有可用的 key——设置环境变量 %s，或者重新 add 时给 --api-key。"
+                 % (provider.api_key_env or "<你的变量名>"))
+        print("  下一步: cutwright models test " + provider.name)
+        return 0
+
+    if action in ("use", "remove"):
+        if args.name not in cfg.providers:
+            message = "没有叫 %r 的提供方" % args.name
+            if args.json:
+                _print_json({"ok": False, "error": message})
+            else:
+                _err(message)
+            return 1
+        if action == "use":
+            cfg.active = args.name
+        else:
+            cfg.remove(args.name)
+        models_mod.save(cfg)
+        if args.json:
+            _print_json({"ok": True, "active": cfg.active})
+            return 0
+        print(("已切换到 " if action == "use" else "已删除 ") + args.name)
+        return 0
+
+    # test
+    result = vision_mod.probe(args.name or None)
+    if args.json:
+        _print_json(dict(result, ok=bool(result.get("ok"))))
+        return 0 if result.get("ok") else 1
+    if result.get("ok"):
+        print(f"[OK  ] {result['provider']} / {result['model']}："
+              f"{result['seconds']}s，回「{result.get('reply', '')}」")
+        return 0
+    _err(f"[FAIL] {result.get('provider') or '默认提供方'}：{result.get('error')}")
+    return 1
+
+
+def cmd_vision(args: argparse.Namespace) -> int:
+    from . import vision as vision_mod
+
+    try:
+        text = vision_mod.describe(args.images, prompt=args.prompt or vision_mod.DEFAULT_PROMPT,
+                                   provider=args.provider)
+    except vision_mod.VisionError as error:
+        if args.json:
+            _print_json({"ok": False, "error": str(error)})
+        else:
+            _err(f"看不了：{error}")
+        return 1
+    if args.json:
+        _print_json({"ok": True, "images": len(args.images), "text": text})
+        return 0
+    print(text)
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 # 解析器
 # --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
@@ -764,6 +926,58 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--name", help="分镜表名字（默认用草稿目录名）")
     sp.add_argument("--plain-only", action="store_true",
                     help="只读明文草稿，绝不加载 videoeditor.dll（解不开就报错退出）")
+
+    # --- 能力档位：先摸清「手里有什么牌」，再决定怎么干活 ---
+    sp = add("capability", "这个 agent 现在能「看」到什么程度（native / proxy / blind）",
+             cmd_capability)
+    sp.add_argument("--model", help="宿主模型名（配合 --save 记下来）")
+    sp.add_argument("--vision", choices=["native", "none"],
+                    help="宿主模型自己收不收图片：native=收，none=不收")
+    sp.add_argument("--save", action="store_true", help="把这次「模型 + 看不看得见」记下来")
+    sp.add_argument("--note", help="声明时顺便记一句备注")
+
+    # models 自己管 --json（每个 action 各有一个），所以不套 add()
+    sp = sub.add_parser("models", help="接入自己的大模型（尤其是多模态）",
+                        description="接入自己的大模型：语言模型弱、多模态强也行。")
+    models_sub = sp.add_subparsers(dest="action", required=True)
+
+    item = models_sub.add_parser("list", help="列出已配置的提供方")
+    item.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+    item.set_defaults(func=cmd_models, action="list")
+
+    item = models_sub.add_parser("add", help="新增或更新一个提供方")
+    item.add_argument("name", help="给它起个名字（之后 models use / test 都用它）")
+    item.add_argument("--kind", default="", help="协议类型（默认 openai 兼容）")
+    item.add_argument("--base-url", help="接口地址，例如 https://api.openai.com/v1")
+    item.add_argument("--api-key-env", help="从哪个环境变量读 key（推荐，别把 key 写进文件）")
+    item.add_argument("--api-key", help="直接把 key 写进配置文件（会 chmod 600，但仍不如环境变量稳）")
+    item.add_argument("--vision-model", help="多模态模型名，例如 gpt-4o-mini / qwen-vl-max")
+    item.add_argument("--text-model", help="纯文字模型名（可选）")
+    item.add_argument("--note", help="备注")
+    item.add_argument("--activate", action="store_true", help="同时设成默认提供方")
+    item.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+    item.set_defaults(func=cmd_models, action="add")
+
+    item = models_sub.add_parser("use", help="把某个提供方设成默认")
+    item.add_argument("name")
+    item.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+    item.set_defaults(func=cmd_models, action="use")
+
+    item = models_sub.add_parser("remove", help="删掉一个提供方")
+    item.add_argument("name")
+    item.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+    item.set_defaults(func=cmd_models, action="remove")
+
+    item = models_sub.add_parser("test", help="发一张 1×1 的图，看接口通不通")
+    item.add_argument("name", nargs="?", help="提供方名字（默认用 active）")
+    item.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+    item.set_defaults(func=cmd_models, action="test")
+
+    sp = add("vision", "让外部多模态模型描述几张图（宿主看不见时用这个「借眼睛」）",
+             cmd_vision)
+    sp.add_argument("images", nargs="+", help="图片路径（可多张，最多 8 张）")
+    sp.add_argument("--prompt", help="提什么问题（默认描述画面）")
+    sp.add_argument("--provider", help="用哪个提供方（默认 active）")
 
     return parser
 

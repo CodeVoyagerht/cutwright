@@ -235,6 +235,36 @@ python skills/cutwright/scripts/install.py --target all
 支持 Claude Code / Cursor / Codex / Gemini CLI 的默认路径。写这份技能时踩过的
 坑与取舍，见 [docs/design-notes.md](docs/design-notes.md)。
 
+## 模型看不见画面怎么办
+
+同一个技能，配「能看图的模型」和「看不见的模型」，产出差得远——差的不是提示词，
+是**它到底有没有看**。所以能力是**声明 + 现算**的，不是假设：
+
+```bash
+cutwright capability                       # 我现在属于哪一档、能干什么
+cutwright capability --model gpt-5 --vision native --save    # 我能自己看图
+cutwright capability --model small-llm --vision none --save  # 我看不见
+```
+
+| 档位 | 判定 | 行为约定 |
+|---|---|---|
+| `vision-native` | 宿主模型收得进图片 | 抽帧直接看，按看到的调构图与字幕位置 |
+| `vision-proxy` | 宿主看不见，但配了视觉模型 | 先 `cutwright vision` 拿文字，再按文字决策 |
+| `blind` | 两头都没有 | 只做 validate / plan / qc；目视结论交给用户 |
+
+**语言模型一般、但手上有多模态模型**——不用换 agent，把眼睛接上：
+
+```bash
+cutwright models add main --base-url https://api.openai.com/v1 \
+  --api-key-env OPENAI_API_KEY --vision-model gpt-4o-mini
+cutwright models test main                    # 发一张 1×1 的图，验通不通
+cutwright vision f3.png f9.png --prompt "字幕压住人脸了吗？"   # 借它的眼睛
+```
+
+key 只从环境变量或用户自己的 `%APPDATA%\cutwright\models.json` 读，**日志、`--json`、
+`models list` 里只出现 `****后四位`**。细节见
+[skills/cutwright/references/capabilities.md](skills/cutwright/references/capabilities.md)。
+
 ## 命令一览
 
 | 命令 | 作用 | 副作用 |
@@ -249,6 +279,9 @@ python skills/cutwright/scripts/install.py --target all
 | `story` | 剧本 + 索引 → 分镜表，打印分场报告 | 写文件 |
 | `import` | 剪映草稿 → 分镜表（明文或加密草稿） | 写文件 |
 | `init` | 生成可用示例 | 写文件 |
+| `capability` | 当前能力档位（native / proxy / blind）与建议 | `--save` 写文件 |
+| `models` | 接入自己的模型：`list` / `add` / `use` / `remove` / `test` | **写配置** |
+| `vision` | 让外部多模态模型描述几张图（最多 8 张） | 无 |
 
 所有命令都接受 `--json`：**stdout 只有一份合法 JSON，日志全走 stderr，退出码说真话**
 （0 = 可以继续，1 = 有 error 级问题，2 = 用法错误）。这是给 agent 用的，也是给人
@@ -288,10 +321,10 @@ python skills/cutwright/scripts/install.py --target all
 python -m unittest discover -s tests -t .
 ```
 
-340 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
+389 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
 而不是 fail——CI 上的 `windows-latest` 有 ffmpeg，本地没装的开发者也不该被卡住。
 
-这台机器上的实测记录（doctor / validate / plan / build / qc / 剪映草稿 / 340 个用例）
+这台机器上的实测记录（doctor / validate / plan / build / qc / 剪映草稿 / 389 个用例）
 都在 [docs/acceptance.md](docs/acceptance.md)，包括**哪些是未验收项**。
 
 契约测试（`tests/test_cli_contract.py`）锁死的是**机器可读的部分**：`--json` 的字段、

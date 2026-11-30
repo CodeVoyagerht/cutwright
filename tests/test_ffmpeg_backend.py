@@ -939,6 +939,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
+@SKIP_TOOLS
 class OutDirLockTest(unittest.TestCase):
     """两个构建写同一个输出目录：后面的必须被挡住，而不是写出坏文件。
 

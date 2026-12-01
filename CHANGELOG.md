@@ -6,6 +6,10 @@
 ## [Unreleased]
 
 ### 修复
+- `import` 读不了「正文只在 `Timelines/<uuid>/` 下」的草稿——11.6 起一份草稿可以有多条
+  时间线。现在根级没有正文时会去 `Timelines/*/` 找；多条时按 `timeline_layout.json` 的
+  `activeTimeline` 选，没有布局文件就报错列可选项，不猜。新增 `--timeline <名字|序号|uuid
+  前缀>`，默认读根级那份时也会提示「草稿里有 N 条时间线」。
 - `cutwright init <已有目录>` 会静默覆盖目录里已有的 `shotlist.json`——手写的那份就没了。
   现在默认拒绝并说明「先挪走/改名，或加 `--force`」，`--force` 才覆盖；README 里的
   `name` 也改成用真正生效的名字（原来传的是 `args.name`，没给时是 `None`）。

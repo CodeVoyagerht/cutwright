@@ -733,7 +733,8 @@ def cmd_import(args: argparse.Namespace) -> int:
         raise SystemExit(f"草稿目录不存在: {args.draft}")
     try:
         draft = jy_reader.read_draft(
-            args.draft, crypto=False if args.plain_only else None)
+            args.draft, crypto=False if args.plain_only else None,
+            timeline=args.timeline or None)
     except jy_reader.DraftError as error:
         if args.json:
             _print_json({"ok": False, "error": str(error)})
@@ -758,6 +759,8 @@ def cmd_import(args: argparse.Namespace) -> int:
         return 0 if not errors else 1
 
     print(draft.summary())
+    if draft.timeline and draft.timeline != "根级":
+        print(f"  时间线: {draft.timeline}")
     print(f"  → {args.out}：{len(shotlist.video_segments)} 镜 / "
           f"{len(shotlist.text_segments)} 条字幕 / {len(shotlist.audio_segments)} 条音频 / "
           f"{_hms(shotlist.video_duration())}")
@@ -1039,6 +1042,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--name", help="分镜表名字（默认用草稿目录名）")
     sp.add_argument("--plain-only", action="store_true",
                     help="只读明文草稿，绝不加载 videoeditor.dll（解不开就报错退出）")
+    sp.add_argument("--timeline",
+                    help="多时间线草稿读哪条：名字、序号（从 1 起）或 uuid 前缀")
 
     # --- 能力档位：先摸清「手里有什么牌」，再决定怎么干活 ---
     sp = add("capability", "这个 agent 现在能「看」到什么程度（native / proxy / blind）",

@@ -207,7 +207,7 @@ cutwright build real-11-13.json -o out
 
 ```
 python -m unittest discover -s tests -t .
-Ran 445 tests in 72.772s
+Ran 449 tests in 70.875s
 OK (skipped=2)
 ```
 
@@ -353,4 +353,28 @@ $ cutwright capability --model gpt-5-mini --vision native
 `concurrent` 这条抓到一个真 bug：两个进程会同时写同一个 `<name>.mp4`，成品是
 `Invalid NAL unit size`——文件名、时长都对，就是播不了。现在切片临时名带 pid 与序号，
 输出目录用操作系统文件锁挡住后来者，拿不到锁明确报「输出目录正被另一个构建使用」。
+
+
+## 13. 多时间线草稿（`Timelines/<uuid>/`）
+
+11.6 起一份草稿可以有多条时间线。本机 `D:\Jianying\JianyingPro Drafts` 里 49 份草稿中
+有 7 份是 2 条时间线（例如 `10月22日`：根级 19,836 B + `Timelines/6CC8CC8A…/` 9,792 B，
+`timeline_layout.json` 记着 `activeTimeline` 与两条的名字）。
+
+实测（用本工具写出的明文草稿复制成「只有子目录」与「两条 + 布局」两种形态）：
+
+```
+$ cutwright import <只有 Timelines/AAAAAAAA…/> -o only-sub.json
+only-sub：7 镜 / 9 条字幕 / 1 条音频 / 1080x1920 / 13.80s
+  时间线: 时间线 1
+注意: 正文只在 Timelines/AAAAAAAA/ 下，没有根级那份——按这唯一的一条读。
+
+$ cutwright import <两条 + activeTimeline=第二条> -o active.json
+注意: 草稿里有 2 条时间线，没有根级正文；按 timeline_layout.json 的 activeTimeline 读了 时间线 2（当前）。要读别的：--timeline <名字或序号>
+
+$ cutwright import <同目录> --timeline "时间线 1" -o by-name.json
+  时间线: 时间线 1
+```
+
+读根级那份时也会提示「草稿里有 2 条时间线（时间线 1（当前）、时间线 2）……」。
 

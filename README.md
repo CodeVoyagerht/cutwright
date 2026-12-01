@@ -164,6 +164,17 @@ $ cutwright import "C:\Users\me\...\com.lveditor.draft\我的草稿" -o shotlist
 也分不开，一律按字幕处理。加密草稿要本机有能用的 `videoeditor.dll`，没有就报错，不会
 悄悄给你一份空表；素材换了机器路径失效时，它会先列表告你多少条已经不在。
 
+**一份草稿可以有好几条时间线**（11.6 起常见）。这时默认读根级那份（= 剪映上次保存的
+那条），并提示还有哪几条；要读别的就指名字或序号：
+
+```console
+$ cutwright import "…\11月22日" --timeline "时间线 2" -o shotlist.json
+```
+
+如果一份草稿只剩 `Timelines/<uuid>/draft_content.json`、没有根级正文，它也不会当
+「不是草稿」退出——会按 `timeline_layout.json` 里记的当前时间线读；多条又没记当前是哪条
+时，就把可选项列出来让你指定，不猜。
+
 ![读回来的黄字在上、黑描边](docs/images/import-style.jpg)
 
 （上面这一帧是从真草稿 `11月13日` 读回、重新渲染出来的：黄字保持在画面顶部，
@@ -353,7 +364,7 @@ CUTWRIGHT_MODEL_LEVEL=basic cutwright capability   # 宿主脚本直接传
 python -m unittest discover -s tests -t .
 ```
 
-445 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
+449 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
 而不是 fail——CI 上的 `windows-latest` 有 ffmpeg，本地没装的开发者也不该被卡住。
 
 除了单测，还有一层「在坏掉的机器上跑」的压测：

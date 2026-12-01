@@ -413,3 +413,84 @@ class OverlayRoundTripTest(unittest.TestCase):
         self.assertNotIn("W019", codes, "只读主轨之后不该再有镜头重叠")
         self.assertEqual([issue for issue in validate(shotlist)
                           if issue.level == "error"], [])
+
+
+class TimelineChoiceTest(unittest.TestCase):
+    """11.6 起一份草稿可以有多条时间线：别默默读错一条。"""
+
+    UUIDS = ("11111111-AAAA-BBBB-CCCC-000000000001",
+             "22222222-AAAA-BBBB-CCCC-000000000002")
+
+    def _content(self, shots):
+        segments = []
+        cursor = 0.0
+        for name, src_start, src_dur, speed in shots:
+            segments.append(VideoSegment(file=name, src_start=src_start,
+                                         src_dur=src_dur, tl_start=cursor,
+                                         speed=speed))
+            cursor = round(cursor + src_dur / speed, 6)
+        sl = Shotlist(name="multi", material_dir="C:/m", asset_dir="C:/m",
+                      canvas=Canvas(1080, 1920), fps=30.0, video_segments=segments)
+        sl.base_dir = "C:/m"
+        return jy_draft.build_content(Timeline.from_shotlist(sl))
+
+    def _write(self, draft_dir, counts=(3, 2), layout=False, active=0):
+        """把 ``counts`` 条时间线写进 Timelines/<uuid>/，每条镜头数不同。"""
+        for index, count in enumerate(counts):
+            sub = os.path.join(draft_dir, "Timelines", self.UUIDS[index])
+            os.makedirs(sub, exist_ok=True)
+            content = self._content(SHOTS[:count])
+            with open(os.path.join(sub, "draft_content.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump(content, handle, ensure_ascii=False, indent=2)
+        if layout:
+            data = {"activeTimeline": self.UUIDS[active],
+                    "dockItems": [{"timelineIds": list(self.UUIDS[:len(counts)]),
+                                   "timelineNames": ["时间线 %d" % (i + 1)
+                                                     for i in range(len(counts))]}]}
+            with open(os.path.join(draft_dir, "timeline_layout.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump(data, handle, ensure_ascii=False)
+
+    def test_single_subdir_timeline_is_read_with_a_note(self):
+        with tmpdir("reader-tl-one") as scratch:
+            draft_dir = os.path.join(scratch, "case")
+            os.makedirs(draft_dir)
+            self._write(draft_dir, counts=(3,))
+            draft = read_draft(draft_dir)
+        self.assertEqual(len(draft.videos), 3)
+        self.assertIn("时间线 1", draft.timeline)
+        self.assertTrue(any("唯一的一条" in w for w in draft.warnings))
+
+    def test_two_timelines_without_layout_refuse_to_guess(self):
+        with tmpdir("reader-tl-amb") as scratch:
+            draft_dir = os.path.join(scratch, "case")
+            os.makedirs(draft_dir)
+            self._write(draft_dir, counts=(3, 2))
+            with self.assertRaises(DraftError) as caught:
+                read_draft(draft_dir)
+        self.assertIn("--timeline", str(caught.exception))
+
+    def test_layout_active_timeline_wins(self):
+        with tmpdir("reader-tl-active") as scratch:
+            draft_dir = os.path.join(scratch, "case")
+            os.makedirs(draft_dir)
+            self._write(draft_dir, counts=(3, 2), layout=True, active=1)
+            draft = read_draft(draft_dir)
+        self.assertEqual(len(draft.videos), 2, "该读 activeTimeline 那条")
+        self.assertIn("当前", draft.timeline)
+
+    def test_explicit_timeline_by_name_and_index(self):
+        with tmpdir("reader-tl-pick") as scratch:
+            draft_dir = os.path.join(scratch, "case")
+            os.makedirs(draft_dir)
+            self._write(draft_dir, counts=(3, 2), layout=True, active=0)
+            by_name = read_draft(draft_dir, timeline="时间线 2")
+            by_index = read_draft(draft_dir, timeline="2")
+            with self.assertRaises(DraftError) as caught:
+                read_draft(draft_dir, timeline="nope")
+        self.assertEqual(len(by_name.videos), 2)
+        self.assertEqual(len(by_index.videos), 2)
+        self.assertIn("可选", str(caught.exception))
+
+

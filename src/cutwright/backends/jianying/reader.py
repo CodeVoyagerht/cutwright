@@ -36,6 +36,10 @@ __all__ = ["DraftError", "DraftRead", "read_draft", "read_content"]
 
 # 剪映草稿里可能的正文字段名（不同小版本不一样，按优先级试）。
 CONTENT_FILES: Tuple[str, ...] = ("draft_content.json", "draft_info.json")
+# 11.6 起草稿可以有多条时间线，正文各在 Timelines/<uuid>/ 下；
+# timeline_layout.json 记着哪条是当前打开的、以及它们的名字。
+TIMELINE_SUBDIR = "Timelines"
+TIMELINE_LAYOUT = "timeline_layout.json"
 MICROS = 1_000_000.0
 # 朗读/字幕生成的音频存在草稿目录里，草稿用这种前缀表示「相对草稿目录」。
 _PLACEHOLDER = re.compile(r"^##_draftpath_placeholder_[^#]*##[\\/]?")
@@ -60,6 +64,8 @@ class DraftRead:
     overlays: List[Dict[str, Any]] = field(default_factory=list)
     encrypted: bool = False
     warnings: List[str] = field(default_factory=list)
+    # 读的是哪条时间线：根级那份记「根级」，多时间线时记它的名字（时间线 2 之类）。
+    timeline: str = ""
     # 「读得懂但不还原」的东西各有多少：转场 / 特效 / 关键帧 …
     # 只说「不还原」用户不知道损失多大，给出数字才知道要不要回剪映看一眼。
     lost: Dict[str, int] = field(default_factory=dict)
@@ -111,22 +117,146 @@ class DraftRead:
 # --------------------------------------------------------------------------- #
 # 读
 # --------------------------------------------------------------------------- #
+def _content_in(directory: str) -> str:
+    """这个目录里有没有草稿正文；有就返回路径，没有返回空串。"""
+    for candidate in CONTENT_FILES:
+        full = os.path.join(directory, candidate)
+        if os.path.exists(full):
+            return full
+    return ""
+
+
+def _timeline_layout(draft_dir: str) -> Tuple[str, Dict[str, str]]:
+    """读 ``timeline_layout.json``：返回 (当前时间线 uuid, {uuid: 名字})。
+
+    剪映有时把名字写成 ``时间线 1`` 这种，也有写成 ``TimeLine1`` 的；
+    读不出来就退回空表，不影响主流程。
+    """
+    path = os.path.join(draft_dir, TIMELINE_LAYOUT)
+    if not os.path.exists(path):
+        return "", {}
+    try:
+        with open(path, "r", encoding="utf-8-sig") as handle:
+            layout = json.load(handle)
+    except (OSError, ValueError):
+        return "", {}
+    if not isinstance(layout, dict):
+        return "", {}
+    active = str(layout.get("activeTimeline") or "")
+    names: Dict[str, str] = {}
+    for dock in layout.get("dockItems") or []:
+        if not isinstance(dock, dict):
+            continue
+        ids = dock.get("timelineIds") or []
+        labels = dock.get("timelineNames") or []
+        for index, uid in enumerate(ids):
+            if not isinstance(uid, str):
+                continue
+            label = labels[index] if index < len(labels) else ""
+            names[uid] = str(label or "")
+    return active, names
+
+
+def _timelines(draft_dir: str) -> List[Tuple[str, str, str]]:
+    """列出草稿里的时间线：``[(uuid, 名字, 正文路径)]``。
+
+    只在 ``Timelines/<uuid>/`` 里找到正文才算一条——空目录是剪映留下的壳。
+    """
+    root = os.path.join(draft_dir, TIMELINE_SUBDIR)
+    if not os.path.isdir(root):
+        return []
+    active, names = _timeline_layout(draft_dir)
+    found: List[Tuple[str, str, str]] = []
+    for entry in sorted(os.listdir(root)):
+        content = _content_in(os.path.join(root, entry))
+        if not content:
+            continue
+        label = names.get(entry, "")
+        if not label:
+            label = "时间线 %d" % (len(found) + 1)
+        if entry == active:
+            label += "（当前）"
+        found.append((entry, label, content))
+    return found
+
+
+def _pick_timeline(entries: List[Tuple[str, str, str]],
+                   wanted: str) -> Tuple[str, str]:
+    """按 uuid / uuid 前缀 / 名字 / 序号挑一条时间线；返回 ``(正文路径, 名字)``。"""
+    key = wanted.strip()
+    lowered = key.lower()
+    for uid, label, content in entries:
+        if uid == key or uid.lower().startswith(lowered):
+            return content, label
+    for uid, label, content in entries:
+        if label == key or label.replace("（当前）", "") == key:
+            return content, label
+    if key.isdigit():
+        index = int(key) - 1
+        if 0 <= index < len(entries):
+            return entries[index][2], entries[index][1]
+    options = "、".join("%s=%s" % (label, uid[:8]) for uid, label, _ in entries)
+    raise DraftError("这份草稿里没有叫 %r 的时间线%s——可选：%s"
+                     % (wanted, "" if entries else "（它只有一条根级正文）", options))
+
+
+def _resolve_content(draft_dir: str,
+                     timeline: Optional[str] = None) -> Tuple[str, str, List[str]]:
+    """算出该读哪份正文：返回 ``(正文路径, 读的是哪条, 警告)``。"""
+    warnings: List[str] = []
+    entries = _timelines(draft_dir)
+    if timeline:
+        content, label = _pick_timeline(entries, timeline)
+        return content, label, warnings
+
+    root_content = _content_in(draft_dir)
+
+    if root_content:
+        if len(entries) > 1:
+            names = "、".join(label for _uid, label, _path in entries)
+            warnings.append(
+                "草稿里有 %d 条时间线（%s）。读的是根级那份（= 剪映上次保存的那条）；"
+                "要读别的：加 --timeline <名字或序号>，可用 --timeline %s"
+                % (len(entries), names, entries[0][0][:8]))
+        return root_content, "根级", warnings
+
+    if not entries:
+        searched = "、".join(CONTENT_FILES)
+        raise DraftError(
+            "这个目录里没找到 %s（根级和 %s/<uuid>/ 下都没有），不像剪映草稿：%s"
+            % (searched, TIMELINE_SUBDIR, draft_dir))
+    if len(entries) == 1:
+        uid, label, content = entries[0]
+        warnings.append("正文只在 %s/%s/ 下，没有根级那份——按这唯一的一条读。"
+                        % (TIMELINE_SUBDIR, uid[:8]))
+        return content, label, warnings
+
+    active, _names = _timeline_layout(draft_dir)
+    for uid, label, content in entries:
+        if uid == active:
+            warnings.append(
+                "草稿里有 %d 条时间线，没有根级正文；按 timeline_layout.json 的 "
+                "activeTimeline 读了 %s。要读别的：--timeline <名字或序号>"
+                % (len(entries), label))
+            return content, label, warnings
+    options = "、".join("%s=%s" % (label, uid[:8]) for uid, label, _ in entries)
+    raise DraftError(
+        "草稿里有 %d 条时间线，没有根级正文，也没有标明当前是哪条。"
+        "用 --timeline 指定一条：%s" % (len(entries), options))
+
+
 def read_draft(draft_dir: str, *, crypto: Any = None,
-               allow_encrypted: bool = True) -> DraftRead:
-    """读一个草稿目录。``crypto`` 传 False 表示「只读明文，别加载 dll」。"""
+               allow_encrypted: bool = True,
+               timeline: Optional[str] = None) -> DraftRead:
+    """读一个草稿目录。``crypto`` 传 False 表示「只读明文，别加载 dll」。
+
+    ``timeline`` 用于多时间线草稿：可以给 uuid、uuid 前缀、名字或序号（从 1 起）。
+    """
     path = os.path.abspath(draft_dir)
     if not os.path.isdir(path):
         raise DraftError("不是目录：%s" % path)
 
-    content_path = None
-    for candidate in CONTENT_FILES:
-        full = os.path.join(path, candidate)
-        if os.path.exists(full):
-            content_path = full
-            break
-    if content_path is None:
-        raise DraftError("这个目录里没找到 %s，不像剪映草稿：%s"
-                         % (" 或 ".join(CONTENT_FILES), path))
+    content_path, timeline_label, warnings = _resolve_content(path, timeline)
 
     data = _read_bytes(content_path)
     # 先看形状再下结论：以 `{` 开头的就是明文（哪怕它写坏了），
@@ -155,6 +285,8 @@ def read_draft(draft_dir: str, *, crypto: Any = None,
 
     draft = read_content(content, path=path)
     draft.encrypted = encrypted
+    draft.timeline = timeline_label
+    draft.warnings[0:0] = warnings
     if encrypted and jycrypto.probe_note():
         draft.warnings.append(jycrypto.probe_note())
     return draft

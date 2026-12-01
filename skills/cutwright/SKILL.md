@@ -215,7 +215,7 @@ cutwright build shotlist.json -o out               # ④ 出片（或 -b jianyin
 | `init <dir>` | 生成示例 |
 | `index <素材目录> -o idx.json` | 扫素材：按文件名打标签、量可用时长 |
 | `story <剧本> --index idx.json -o s.json` | 剧本 → 分镜表，打印分场报告 |
-| `import <草稿目录> -o s.json` | 剪映草稿 → 分镜表（`--plain-only` 表示绝不加载 dll） |
+| `import <草稿目录> -o s.json` | 剪映草稿 → 分镜表（`--plain-only` 绝不加载 dll；多条时间线用 `--timeline <名字或序号>`） |
 | `capability [--json]` | 我现在能「看」到什么程度（native / proxy / blind）+ 该怎么干 |
 | `capability --model X --vision native\|none --save` | 把「我是谁、看不看得见」记下来 |
 | `models list\|add\|use\|remove\|test` | 接入自己的模型（多模态也行），key 走环境变量 |

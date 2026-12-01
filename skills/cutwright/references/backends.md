@@ -73,6 +73,11 @@ cutwright build shotlist.json -b resolve  --opt grade=lut.cube
 
 **产物**：`<out>/<name>/` 草稿目录；`--opt install=true` 时再装进草稿库。
 
+**读回来**（`cutwright import`）支持 11.6 的多时间线草稿：正文在 `Timelines/<uuid>/`
+下也能读；根级与子目录同时存在时默认读根级（= 剪映上次保存的那条）并提示还有哪几条，
+用 `--timeline <名字|序号|uuid 前缀>` 指定。多条又没有 `timeline_layout.json` 记当前
+是哪条时，直接报错列出可选项——不猜。
+
 **选项**
 
 | 键 | 默认 | 说明 |

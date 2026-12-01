@@ -69,5 +69,6 @@ examples/stress_long/materials/
 examples/stress_long/materials.json
 examples/stress_long/shotlist.json
 examples/stress_long/out/
-.tmp-vm/
-.tmp-stress/
+
+# 各种临时工作目录（.tmp-vm / .tmp-stress / .tmp-target …）
+.tmp-*/

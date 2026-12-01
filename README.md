@@ -353,7 +353,7 @@ CUTWRIGHT_MODEL_LEVEL=basic cutwright capability   # 宿主脚本直接传
 python -m unittest discover -s tests -t .
 ```
 
-429 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
+438 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
 而不是 fail——CI 上的 `windows-latest` 有 ffmpeg，本地没装的开发者也不该被卡住。
 
 除了单测，还有一层「在坏掉的机器上跑」的压测：
@@ -367,7 +367,7 @@ python tools/sandbox_stress.py concurrent # 只跑某一条
 每条用例都在独立进程、独立工作目录里跑，判据是「退出码 + 输出里有没有那句话」，
 不是「看起来没报错」。产物落在 `.tmp-stress/`，跑完可以删。
 
-这台机器上的实测记录（doctor / validate / plan / build / qc / 剪映草稿 / 406 个用例）
+这台机器上的实测记录（doctor / validate / plan / build / qc / 剪映草稿 / 438 个用例）
 都在 [docs/acceptance.md](docs/acceptance.md)，包括**哪些是未验收项**。
 
 契约测试（`tests/test_cli_contract.py`）锁死的是**机器可读的部分**：`--json` 的字段、

@@ -513,3 +513,53 @@ class StoryIndexMissingTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("素材索引不存在", err)
         self.assertNotIn("Traceback", err)
+
+
+class InitOverwriteTest(unittest.TestCase):
+    """init 不许静默盖掉一份手写的分镜表——那是数据丢失。"""
+
+    def test_existing_shotlist_is_not_overwritten(self):
+        with tmpdir("cli-init-keep") as tmp:
+            target = os.path.join(tmp, "work")
+            os.makedirs(target)
+            path = os.path.join(target, "shotlist.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write('{"name": "我的真实分镜表"}')
+            code, _, err = _run(["init", target])
+            with open(path, encoding="utf-8") as handle:
+                kept = handle.read()
+        self.assertEqual(code, 1)
+        self.assertIn("已经存在", err)
+        self.assertIn("--force", err)
+        self.assertIn("我的真实分镜表", kept)
+
+    def test_force_overwrites(self):
+        with tmpdir("cli-init-force") as tmp:
+            target = os.path.join(tmp, "work")
+            os.makedirs(target)
+            path = os.path.join(target, "shotlist.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write('{"name": "旧的"}')
+            code, _, _ = _run(["init", target, "--force"])
+            with open(path, encoding="utf-8") as handle:
+                fresh = handle.read()
+        self.assertEqual(code, 0)
+        self.assertNotIn("旧的", fresh)
+
+
+class OutIsFileTest(unittest.TestCase):
+    """-o 指到一个文件上时要在建目录之前说清楚，而不是预演照常通过。"""
+
+    def test_out_pointing_at_a_file_is_refused(self):
+        with tmpdir("cli-out-file") as tmp:
+            shotlist = os.path.join(tmp, "shotlist.json")
+            with open(shotlist, "w", encoding="utf-8") as handle:
+                json.dump(CLEAN, handle)
+            out = os.path.join(tmp, "not-a-dir")
+            with open(out, "w", encoding="utf-8") as handle:
+                handle.write("x")
+            # --force 跳过「素材不存在」那层，才能测到输出目录这一层。
+            code, _, err = _run(["build", shotlist, "-o", out, "--dry-run", "--force"])
+        self.assertEqual(code, 1)
+        self.assertIn("输出目录是一个文件", err)
+        self.assertIn("换个 -o", err)

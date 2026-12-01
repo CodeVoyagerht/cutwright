@@ -364,6 +364,13 @@ def cmd_build(args: argparse.Namespace) -> int:
         return 1
 
     out_dir = os.path.abspath(args.out or "out")
+    # -o 指到一个文件上时，预演会照常报「计划 → 那个文件\xxx.mp4」，真构建才在
+    # 建目录那步炸掉。这里先拦，错误信息里说清是哪个路径。
+    if os.path.exists(out_dir) and not os.path.isdir(out_dir):
+        _err(f"输出目录是一个文件: {out_dir}——换个 -o，或把它删掉/改名。")
+        if args.json:
+            _print_json({"ok": False, "error": f"输出目录是一个文件: {out_dir}"})
+        return 1
     if not args.dry_run:
         os.makedirs(out_dir, exist_ok=True)
     if args.dry_run:
@@ -510,12 +517,17 @@ def cmd_init(args: argparse.Namespace) -> int:
     })
     sl, _ = planner.normalize_shotlist(sl, trust_existing=False)
     shotlist_path = os.path.join(target, "shotlist.json")
+    # 覆盖一份手写的分镜表是数据丢失，不能静默发生：目录里已经有就不动它。
+    if os.path.exists(shotlist_path) and not args.force:
+        _err(f"{shotlist_path} 已经存在——不覆盖。"
+             f"先把它挪走或改名，或者加 --force 明确覆盖（原来那份分镜表会被丢掉）。")
+        return 1
     _write_shotlist(sl, shotlist_path)
 
     readme = os.path.join(target, "README.md")
     if not os.path.exists(readme):
         with open(readme, "w", encoding="utf-8") as fh:
-            fh.write(_SCAFFOLD_README.format(name=args.name, materials=material_dir))
+            fh.write(_SCAFFOLD_README.format(name=name, materials=material_dir))
 
     made: List[str] = []
     if args.with_media:
@@ -996,6 +1008,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--materials", help="素材目录（默认 <dir>/materials）")
     sp.add_argument("--with-media", action="store_true",
                     help="连素材一起合成（需要 ffmpeg；生成后可以直接 build）")
+    sp.add_argument("--force", action="store_true",
+                    help="目录里已有 shotlist.json 时也覆盖（会丢掉原来那份）")
 
     sp = add("index", "扫素材目录，建一份带标签的素材索引", cmd_index)
     sp.add_argument("materials", help="素材目录")

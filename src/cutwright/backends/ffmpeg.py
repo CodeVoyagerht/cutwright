@@ -195,7 +195,7 @@ class FFmpegBackend(Backend):
             overlays = self._collect_overlays(timeline, warnings)
 
             film = os.path.abspath(os.path.join(out_dir, f"{timeline.name}.mp4"))
-            self._announce("合成成片：整片重编码一次（长片里最慢的一步，没有进度条）")
+            self._announce("合成成片：整片重编码一次（长片里最慢的一步）")
             compose_started = time.time()
             self._compose(base, film, total, fps, texts, overlays, ambient,
                           timeline, warnings)
@@ -929,7 +929,66 @@ class FFmpegBackend(Backend):
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             "-t", _f(total), film,
         ])
-        self._run(cmd)
+        callback = self.options.get("on_compose_progress")
+        if callable(callback):
+            # -progress 把进度行写到 stdout（默认 stderr 会被 -loglevel error 吞掉）。
+            cmd[2:2] = ["-progress", "pipe:1", "-nostats"]
+            self._run_with_progress(cmd, total, callback)
+        else:
+            self._run(cmd)
+
+    def _run_with_progress(self, cmd: Sequence[str], total: float, callback) -> None:
+        """跑一条 ffmpeg，边跑边按 ``-progress`` 的 ``out_time_us`` 回报百分比。
+
+        合成是整片重编码，长片要好几分钟；以前这期间终端上一个字都没有。这里读
+        ffmpeg 的进度流（stdout），按 ``total`` 折算成百分比。stderr 必须另开线程
+        排空，否则管道写满会把 ffmpeg 卡住。
+        """
+        import subprocess
+        import threading
+
+        proc = subprocess.Popen(
+            list(cmd),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        errors: List[bytes] = []
+
+        def drain() -> None:
+            if proc.stderr is None:
+                return
+            for chunk in proc.stderr:
+                errors.append(chunk)
+
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()
+
+        last = -10
+        try:
+            if proc.stdout is not None:
+                for raw in proc.stdout:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith(("out_time_us=", "out_time_ms=")):
+                        continue
+                    value = line.split("=", 1)[1].strip()
+                    if not value.isdigit():
+                        continue          # 片头那几行是 N/A
+                    done = int(value) / 1_000_000.0
+                    pct = 100 if total <= 0 else min(100, int(done / total * 100))
+                    if pct >= last + 5:
+                        last = pct
+                        callback(pct, done, total)
+        finally:
+            proc.wait()
+            reader.join(timeout=2)
+
+        if proc.returncode != 0:
+            raise FFmpegError(cmd, proc.returncode,
+                              b"".join(errors).decode("utf-8", "replace"))
+        if last < 100:
+            # ffmpeg 收尾时不一定再吐一行，这里补上 100%，别让终端停在 99%。
+            callback(100, total, total)
 
     def _overlay_options(self, texts: Sequence[Tuple[TimelineText, str]],
                          overlays: Sequence[Tuple[TimelineOverlay, str]],

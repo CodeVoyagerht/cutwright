@@ -385,6 +385,13 @@ class BuildSummaryTest(unittest.TestCase):
         self.assertIn("切片", out)
         self.assertIn("合成", out)
 
+    def test_compose_progress_reaches_the_terminal(self) -> None:
+        """合成阶段要有百分比（真进度，不是一句话），并且跑到 100%。"""
+        code, out = self._build()
+        self.assertEqual(code, 0, out[-800:])
+        self.assertRegex(out, r"合成\s+\d+%")
+        self.assertIn("100%", out)
+
     def test_timings_are_in_json(self) -> None:
         """耗时拆成「切片 / 合成」两段进 JSON，调优时才有据可依。"""
         import json as _json

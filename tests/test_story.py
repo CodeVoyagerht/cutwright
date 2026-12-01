@@ -12,6 +12,8 @@ import unittest
 from cutwright import screenplay as sp_mod
 from cutwright import story
 
+from . import tmpdir
+
 CANVAS = {"width": 1080, "height": 1920}
 
 
@@ -482,3 +484,36 @@ class BuildShotlistTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MaterialIndexFileTest(unittest.TestCase):
+    """索引文件读不到时，要给「先跑什么」，不能抛裸 FileNotFoundError."""
+
+    def test_missing_file_says_which_command_to_run(self):
+        from cutwright import story as story_mod
+        path = os.path.join(os.sep, "no", "such", "materials.json")
+        with self.assertRaises(story_mod.MaterialIndexError) as caught:
+            story_mod.MaterialIndex.from_json(path)
+        message = str(caught.exception)
+        self.assertIn("素材索引不存在", message)
+        self.assertIn("cutwright index", message)
+
+    def test_bad_json_is_named_as_such(self):
+        from cutwright import story as story_mod
+        with tmpdir("index-bad-json") as tmp:
+            path = os.path.join(tmp, "materials.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("{not json")
+            with self.assertRaises(story_mod.MaterialIndexError) as caught:
+                story_mod.MaterialIndex.from_json(path)
+        self.assertIn("不是合法 JSON", str(caught.exception))
+
+    def test_non_object_top_level_is_rejected(self):
+        from cutwright import story as story_mod
+        with tmpdir("index-list") as tmp:
+            path = os.path.join(tmp, "materials.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("[1, 2]")
+            with self.assertRaises(story_mod.MaterialIndexError) as caught:
+                story_mod.MaterialIndex.from_json(path)
+        self.assertIn("顶层应该是对象", str(caught.exception))

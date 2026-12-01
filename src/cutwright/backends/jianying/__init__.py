@@ -97,6 +97,13 @@ class JianyingBackend(Backend):
             return True
         return _crypto.available()
 
+    def note(self) -> str:
+        if not self.available():
+            return ""
+        if self.template_dir() and _crypto.available():
+            return ""
+        return "只能写明文草稿（没找到模板目录或可用的 videoeditor.dll）"
+
     def why_unavailable(self) -> str:
         parts: List[str] = []
         if not self.drafts_root():

@@ -135,8 +135,19 @@ class ModelsConfig:
 
     @classmethod
     def from_dict(cls, raw: Dict[str, Any]) -> "ModelsConfig":
+        if not isinstance(raw, dict):
+            raise ModelsError("models.json 顶层应该是对象，现在是 %s。"
+                              "用 `cutwright models add ...` 重写一份。"
+                              % type(raw).__name__)
+        raw_providers = raw.get("providers") or {}
+        if not isinstance(raw_providers, dict):
+            # 手写配置最容易写成数组；这里必须说清楚，否则会抛裸 AttributeError。
+            raise ModelsError(
+                "models.json 里的 providers 应该是对象（名字 → 配置），现在是 %s。"
+                "用 `cutwright models add ...` 写，或照文档改成对象。"
+                % type(raw_providers).__name__)
         providers: Dict[str, Provider] = {}
-        for name, item in (raw.get("providers") or {}).items():
+        for name, item in raw_providers.items():
             if not isinstance(item, dict):
                 continue
             provider = Provider.from_dict(dict(item, name=name))

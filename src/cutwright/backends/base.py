@@ -81,6 +81,10 @@ class Backend:
         os.makedirs(out_dir, exist_ok=True)
         return out_dir
 
+    def note(self) -> str:
+        """可用时的一句补充（例如「只能写明文草稿」）。不可用时不打印。"""
+        return ""
+
     def report(self) -> Dict[str, Any]:
         """给 ``doctor`` / ``backends`` 看的一行状态。
 
@@ -90,6 +94,7 @@ class Backend:
         available = self.available()
         return {"name": self.name, "description": self.description,
                 "available": available,
+                "note": self.note() if available else "",
                 "reason": "" if available else self.why_unavailable()}
 
 

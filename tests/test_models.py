@@ -142,3 +142,19 @@ class RoundTripTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfigShapeTest(unittest.TestCase):
+    """手写坏的 models.json 要给人话，不能抛 AttributeError."""
+
+    def test_providers_as_list_is_explained(self):
+        from cutwright import models
+        with self.assertRaises(models.ModelsError) as caught:
+            models.ModelsConfig.from_dict({"providers": [{"name": "a"}]})
+        self.assertIn("providers 应该是对象", str(caught.exception))
+
+    def test_top_level_list_is_explained(self):
+        from cutwright import models
+        with self.assertRaises(models.ModelsError) as caught:
+            models.ModelsConfig.from_dict([{"name": "a"}])
+        self.assertIn("顶层应该是对象", str(caught.exception))

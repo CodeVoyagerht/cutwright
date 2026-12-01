@@ -69,6 +69,10 @@ class Piece:
         return out
 
 
+class MaterialIndexError(ValueError):
+    """素材索引读不到 / 不是合法 JSON——这两种都该给「下一步跑什么」。"""
+
+
 @dataclass
 class MaterialIndex:
     """素材库：一段素材被切成若干可挑选的镜头，每个镜头带标签。"""
@@ -94,8 +98,17 @@ class MaterialIndex:
 
     @classmethod
     def from_json(cls, path: str) -> "MaterialIndex":
-        with open(path, "r", encoding="utf-8-sig") as handle:
-            raw = json.load(handle)
+        try:
+            with open(path, "r", encoding="utf-8-sig") as handle:
+                raw = json.load(handle)
+        except FileNotFoundError:
+            raise MaterialIndexError(
+                "素材索引不存在: %s——先跑 `cutwright index <素材目录> -o <索引路径>` "
+                "建一份（例如 -o materials.json）" % path)
+        except ValueError as error:        # json.JSONDecodeError 是 ValueError 的子类
+            raise MaterialIndexError("素材索引不是合法 JSON: %s（%s）" % (path, error))
+        if not isinstance(raw, dict):
+            raise MaterialIndexError("素材索引顶层应该是对象: %s" % path)
         return cls.from_dict(raw, os.path.dirname(os.path.abspath(path)))
 
     def save(self, path: str) -> None:
@@ -561,7 +574,9 @@ def _music(screenplay: Any, options: StoryOptions, total: float,
         resolved = os.path.join(base, file)
         file = resolved if os.path.isfile(resolved) else file
     if not os.path.isfile(file):
-        report.warnings.append(f"配乐文件不存在，已跳过: {file}")
+        report.warnings.append(
+            "配乐文件不存在，已跳过: %s——补上文件，或把剧本里的 music 那段删掉"
+            "（现在排出来的成片会全程没有配乐）" % file)
         return None
     gain = float(spec.get("gain_db", options.music_gain_db))
     return AudioSegment(file=os.path.abspath(file), tl_start=0.0,

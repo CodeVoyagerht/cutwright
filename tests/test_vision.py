@@ -192,3 +192,21 @@ class ProbeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UrlErrorTest(unittest.TestCase):
+    """连接失败时的文案：Windows 的 WinError 自带句号，不能拼成「。。」."""
+
+    def test_windows_reason_with_period_does_not_double_up(self):
+        import urllib.error
+        from unittest import mock as _mock
+        from cutwright import vision
+        reason = "[WinError 10061] 由于目标计算机积极拒绝，无法连接。"
+        with _mock.patch("urllib.request.urlopen",
+                         side_effect=urllib.error.URLError(reason)):
+            with self.assertRaises(vision.VisionError) as caught:
+                vision._post_json("http://127.0.0.1:9/v1", {}, "k", 1.0)
+        message = str(caught.exception)
+        self.assertNotIn("。。", message)
+        self.assertTrue(message.endswith("。"), message)
+        self.assertIn("——检查 base_url", message)

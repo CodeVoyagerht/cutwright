@@ -77,6 +77,25 @@ def _watch_progress(total: int):
     return callback
 
 
+def _watch_compose(total: float):
+    """合成阶段的进度：整片重编码最慢，每隔 5% 说一句就好，别刷屏。"""
+    start = time.monotonic()
+    state = {"pct": -1}
+
+    def callback(pct: int, done: float, _total: float) -> None:
+        if pct <= 0 or pct <= state["pct"]:
+            return
+        state["pct"] = pct
+        elapsed = time.monotonic() - start
+        eta = ""
+        if 10 <= pct < 100:
+            left = elapsed / pct * (100 - pct)
+            eta = f" · 剩约 {_hms(left)}"
+        _err(f"  合成 {pct:3d}% · {_hms(done)}/{_hms(total)}{eta}")
+
+    return callback
+
+
 def _mark(check: Any) -> str:
     """一条体检结论的标记。
 
@@ -167,7 +186,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     for item in data["backends"]:
         mark = "OK  " if item.get("available") else "MISS"
         reason = item.get("reason") or item.get("description", "")
-        print(f"  [{mark}] {item['name']:10s} {reason}")
+        note = item.get("note") or ""
+        print(f"  [{mark}] {item['name']:10s} {reason}"
+              + (f"  · {note}" if note else ""))
     usable = [b for b in data["backends"] if b.get("available")]
     print(f"\n{len(usable)}/{len(data['backends'])} 个后端可用。")
     if not usable:
@@ -183,8 +204,9 @@ def cmd_backends(args: argparse.Namespace) -> int:
         _print_json(data)
         return 0
     for item in data:
+        note = item.get("note") or ""
         print(f"{item['name']:10s} {'可用' if item.get('available') else '不可用'}"
-              f"  {item.get('reason') or ''}")
+              f"  {item.get('reason') or ''}" + (f"  · {note}" if note else ""))
     return 0
 
 
@@ -332,6 +354,8 @@ def cmd_build(args: argparse.Namespace) -> int:
         options["on_progress"] = _watch_progress(len(tl.clips))
         # 后端有几句话不只是给日志看的（「开始合成成片」这种），也打到终端。
         options["on_note"] = _err
+        # 合成阶段按 ffmpeg 的 -progress 报百分比。
+        options["on_compose_progress"] = _watch_compose(float(tl.duration))
     backend = get_backend(args.backend, options=options)
 
     if not backend.available() and not args.dry_run:
@@ -620,7 +644,15 @@ def cmd_story(args: argparse.Namespace) -> int:
     if args.pause is not None:
         options.pause_default = args.pause
 
-    index = story_mod.read_index(screenplay, args.index or "", args.material or "", options)
+    try:
+        index = story_mod.read_index(screenplay, args.index or "",
+                                     args.material or "", options)
+    except story_mod.MaterialIndexError as error:
+        if args.json:
+            _print_json({"ok": False, "error": str(error)})
+        else:
+            _err(str(error))
+        return 1
     if not index.pieces:
         detail = ("素材索引是空的" if args.index else
                   "既没给素材目录，剧本里也没写 material_dir")

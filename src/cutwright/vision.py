@@ -127,9 +127,11 @@ def _post_json(url: str, payload: Dict[str, Any], key: str,
             pass
         raise VisionError(_http_hint(error.code, detail))
     except urllib.error.URLError as error:
+        # Windows 的 WinError 文本自带句号（「…无法连接。」），再补一个就成了「。。」。
+        reason = str(getattr(error, "reason", error)).strip().rstrip("。.!！;；")
         raise VisionError(
-            "连不上 %s：%s。检查 base_url 是否要带 /v1、公司网络是否要代理。"
-            % (url, getattr(error, "reason", error)))
+            "连不上 %s：%s——检查 base_url 是否要带 /v1、公司网络是否要代理。"
+            % (url, reason))
     except Exception as error:                      # 超时、TLS、被重置
         raise VisionError("请求 %s 失败：%s: %s"
                           % (url, type(error).__name__, error))

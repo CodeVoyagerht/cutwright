@@ -83,7 +83,7 @@
 ## 怎么复核
 
 ```bash
-python -m unittest discover -s tests -t .     # 413 个用例通过（2 skip）
+python -m unittest discover -s tests -t .     # 438 个用例通过（2 skip）
 python tools/lint_skill.py                    # [OK  ] cutwright
 ```
 

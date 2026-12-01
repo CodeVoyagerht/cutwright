@@ -374,6 +374,40 @@ class InitNameTest(unittest.TestCase):
         self.assertEqual(data["name"], "film2")
 
 
+class ComposeProgressTest(unittest.TestCase):
+    """合成阶段的百分比：长片要好几分钟，得让人看见在走。"""
+
+    def _run(self, total: float) -> str:
+        import io
+        from contextlib import redirect_stderr
+
+        buf = io.StringIO()
+        watcher = cli._watch_compose(total)
+        with redirect_stderr(buf):
+            for pct in (0, 5, 12, 50, 99, 100):
+                watcher(pct, total * pct / 100.0, total)
+        return buf.getvalue()
+
+    def test_percents_are_printed_with_elapsed_and_total(self):
+        out = self._run(120.0)
+        self.assertIn("合成", out)
+        self.assertIn("%", out)
+        self.assertIn("/2:00.00", out)      # 总时长
+        self.assertIn("100%", out)
+
+    def test_zero_percent_is_silent(self):
+        """片头那几行 out_time 是 0，打出来只是噪音。"""
+        out = self._run(60.0)
+        self.assertNotIn("合成   0%", out)
+
+    def test_eta_appears_midway_but_not_at_the_end(self):
+        out = self._run(100.0)
+        lines = [line for line in out.splitlines() if "50%" in line]
+        self.assertTrue(lines and "剩约" in lines[0], out)
+        last = [line for line in out.splitlines() if "100%" in line]
+        self.assertTrue(last and "剩约" not in last[0], out)
+
+
 class ProgressLineTest(unittest.TestCase):
     """渲染进度那一行：切 40 个镜头要好几分钟，得让人知道在跑、还剩多久。"""
 
@@ -438,3 +472,44 @@ class BuildAbortMessageTest(unittest.TestCase):
             out_dir = os.path.join(tmp, "out")
             _run(["build", path, "-o", out_dir])
             self.assertFalse(os.path.exists(out_dir), "校验没过就不该先建输出目录")
+
+
+class DoctorNoteTest(unittest.TestCase):
+    """可用但只能做一半的后端，doctor 要把那半句说出来。"""
+
+    def test_note_is_printed_next_to_ok(self):
+        item = {"name": "jianying", "description": "剪映草稿", "available": True,
+                "reason": "", "note": "只能写明文草稿（测试用）"}
+        with mock.patch.object(cli, "available_backends", return_value=[item]):
+            code, out, _ = _run(["doctor"])
+        self.assertEqual(code, 0)
+        self.assertIn("[OK  ] jianying", out)
+        self.assertIn("只能写明文草稿（测试用）", out)
+
+    def test_note_is_in_json(self):
+        item = {"name": "jianying", "description": "剪映草稿", "available": True,
+                "reason": "", "note": "只能写明文草稿（测试用）"}
+        with mock.patch.object(cli, "available_backends", return_value=[item]):
+            code, out, _ = _run(["doctor", "--json"])
+        self.assertEqual(code, 0)
+        import json as _json
+        self.assertEqual(_json.loads(out)["backends"][0]["note"], "只能写明文草稿（测试用）")
+
+
+class StoryIndexMissingTest(unittest.TestCase):
+    """--index 指错文件时说人话，不吐 FileNotFoundError 回溯。"""
+
+    def test_missing_index_says_which_command_to_run(self):
+        with tmpdir("cli-index-missing") as tmp:
+            screenplay = os.path.join(tmp, "screenplay.json")
+            with open(screenplay, "w", encoding="utf-8") as handle:
+                _json_dump = __import__("json").dump
+                _json_dump({"name": "t", "canvas": {"width": 320, "height": 180},
+                            "scenes": [{"id": "S1", "lines": [{"text": "一句话"}]}]},
+                           handle)
+            code, _, err = _run(["story", screenplay, "--index",
+                                 os.path.join(tmp, "none.json"),
+                                 "-o", os.path.join(tmp, "out.json")])
+        self.assertEqual(code, 1)
+        self.assertIn("素材索引不存在", err)
+        self.assertNotIn("Traceback", err)

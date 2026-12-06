@@ -232,6 +232,24 @@ $ cutwright import "…\11月22日" --timeline "时间线 2" -o shotlist.json
 
 ## 安装
 
+**Windows 一条命令**（在仓库根目录；装技能 + DSH 预设，已在本机实测）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Force
+```
+
+它自己找可用的 Python 3（`py -3` → `python` → `python3` → DSH 自带解释器，实测跑一次
+`-c` 判版本，绕开 Microsoft Store 的 stub），再调 `skills/cutwright/scripts/install.py`。
+换目录跑就用完整路径：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\path\to\cutwright\install.ps1" -Force
+```
+
+想只装一处加 `-Target dsh`（可选 `all` / `dsh` / `preset` / `agents` / `claude` / `cursor` / `codex` / `gemini`）。
+
+手动装（macOS / Linux）：
+
 ```bash
 git clone https://github.com/CodeVoyagerht/cutwright.git
 cd cutwright

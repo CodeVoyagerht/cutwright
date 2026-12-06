@@ -517,3 +517,48 @@ class MaterialIndexFileTest(unittest.TestCase):
             with self.assertRaises(story_mod.MaterialIndexError) as caught:
                 story_mod.MaterialIndex.from_json(path)
         self.assertIn("顶层应该是对象", str(caught.exception))
+
+
+class WindowDiversityTest(unittest.TestCase):
+    """A/B/A/B 换着用也算重样——观众记住的是脸和背景，不是文件名。"""
+
+    def _sp(self, lines=8):
+        return sp_mod.Screenplay(
+            name="窗口", canvas=sp_mod.Canvas(1080, 1920), fps=30.0,
+            material_dir="m",
+            scenes=[sp_mod.Scene(id="S1", tags=["subway", "night"], lines=[
+                sp_mod.Line(text="第%d句话在这里" % (i + 1)) for i in range(lines)
+            ])],
+        )
+
+    def _index(self, count=5):
+        return story.MaterialIndex(pieces=[
+            story.Piece(file="/m/subway_%d.mp4" % i, start=0.0, dur=6.0,
+                        tags=["subway", "night", "wide"])
+            for i in range(count)
+        ])
+
+    def test_same_clip_stays_out_of_the_recent_window(self):
+        sl, _ = story.build_shotlist(
+            self._sp(), self._index(), story.StoryOptions(recent_window=3))
+        files = [seg.file for seg in sl.video_segments]
+        for i in range(len(files)):
+            window = files[max(0, i - 3):i]
+            self.assertNotIn(files[i], window,
+                             "第 %d 镜用了最近 3 镜内的同一段：%s" % (i, files[i]))
+
+    def test_window_zero_only_avoids_the_previous_shot(self):
+        sl, _ = story.build_shotlist(
+            self._sp(), self._index(), story.StoryOptions(recent_window=0))
+        files = [seg.file for seg in sl.video_segments]
+        for previous, current in zip(files, files[1:]):
+            self.assertNotEqual(previous, current, "相邻两镜不许同源")
+
+    def test_falls_back_when_the_pool_is_smaller_than_the_window(self):
+        # 只有 2 段素材、窗口 3：不可能完全避开，但相邻这条底线必须守住。
+        sl, _ = story.build_shotlist(
+            self._sp(), self._index(count=2), story.StoryOptions(recent_window=3))
+        files = [seg.file for seg in sl.video_segments]
+        self.assertEqual(len(files), 8)
+        for previous, current in zip(files, files[1:]):
+            self.assertNotEqual(previous, current, "素材池不足时也要避免相邻同源")

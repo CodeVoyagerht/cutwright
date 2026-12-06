@@ -207,7 +207,7 @@ cutwright build real-11-13.json -o out
 
 ```
 python -m unittest discover -s tests -t .
-Ran 449 tests in 70.875s
+Ran 452 tests in 54.955s
 OK (skipped=2)
 ```
 
@@ -234,6 +234,9 @@ cutwright qc shotlist.json --mp4 "out\长夜名单 第1集.mp4" → 24 项全过
 响度：同一条片子做完响度归一化后积分 **-13.8 LUFS**（峰值 -11.9 dB）；
 归一化之前只有 RMS -19.6 dB / 峰值 -15.3 dB——手机外放会明显小一截。
 `--opt loudness=false` 可关掉（关掉后实测约 -17.3 LUFS）。
+
+窗口去重实测：同一份 66 镜重排，`recent_window=3` 后任意连续 3 镜内重复 0 处，
+最多复用 7 → 6 次（只保相邻时窗口内仍会重样）。
 
 自检指标：66 镜 / 14 段 = 平均每段用 4.7 次，相邻同源 0 次，镜长 1.00–3.60s（均值 2.39），
 时间线断点 0，字幕与旁白都落在画面内。

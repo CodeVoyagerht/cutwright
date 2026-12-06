@@ -199,6 +199,9 @@ class StoryOptions:
     min_shot: float = 1.0
     max_shot: float = 3.6
     rhythm: bool = True              # 同一句拆多镜时长短交错，别像机器排的
+    # 最近几镜之内尽量别再出现同一段素材（0 表示只避开相邻那一镜）。
+    # A/B/A/B 换着用也算重样——观众记住的是脸和背景，不是文件名。
+    recent_window: int = 3
     captions: bool = True
     vo_captions: bool = False        # 旁白要不要也出字幕（默认不出，画外音抢戏）
     caption_lead: float = 0.0        # 字幕比镜头晚多少秒出现
@@ -274,6 +277,7 @@ def build_shotlist(screenplay: Any, index: MaterialIndex,
     frame = 0                      # 游标：帧，用来算时长分配
     clock = 0.0                    # 游标：秒，用来写 tl_start（两者必须同步推进）
     prev_key: Optional[Tuple[str, float]] = None
+    recent: List[Tuple[str, float]] = []
     used: Dict[Tuple[str, float], int] = {}
 
     for scene in screenplay.scenes:
@@ -288,7 +292,7 @@ def build_shotlist(screenplay: Any, index: MaterialIndex,
             for chunk in chunks:
                 shot_seconds = chunk / fps
                 piece, speed = _pick_piece(index, scene, line, shot_seconds,
-                                           prev_key, used, report)
+                                           prev_key, used, report, recent)
                 if piece is None:
                     # 没素材也不许留空：留一段黑场会被 qc 抓，但比整条片子断掉好
                     report.ok = False
@@ -297,6 +301,11 @@ def build_shotlist(screenplay: Any, index: MaterialIndex,
                     break
                 used[(piece.file, piece.start)] = used.get((piece.file, piece.start), 0) + 1
                 prev_key = (piece.file, piece.start)
+                if options.recent_window > 0:
+                    recent.append(prev_key)
+                    del recent[:-options.recent_window]
+                else:
+                    recent.clear()
 
                 if speed == 1.0:
                     src_dur = round(min(shot_seconds, piece.dur), 4)
@@ -491,7 +500,8 @@ def _allocate_frames(total_frames: int, options: StoryOptions,
 def _pick_piece(index: MaterialIndex, scene: Any, line: Any, needed: float,
                 prev_key: Optional[Tuple[str, float]],
                 used: Dict[Tuple[str, float], int],
-                report: StoryReport) -> Tuple[Optional[Piece], float]:
+                report: StoryReport,
+                recent: Sequence[Tuple[str, float]] = ()) -> Tuple[Optional[Piece], float]:
     """挑一个能撑满 ``needed`` 秒的镜头，返回 (片段, 速度)。
 
     打分权重是调过的，别随手改——第一版把「避免重复用同一段」罚得比「标签命中」
@@ -499,11 +509,16 @@ def _pick_piece(index: MaterialIndex, scene: Any, line: Any, needed: float,
 
     硬规则：**相邻两镜不许是同一段素材**。分数调不动的时候靠这条兜底——从候选里
     排掉上一段再选第二好的，而不是指望权重刚好压住。
+
+    ``recent`` 是最近几镜用过的那几段（见 ``StoryOptions.recent_window``）。窗口内
+    再用同一段会扣分；如果所有候选都在窗口内，就退化成「只避开相邻那一镜」——
+    宁可能选的都试过一遍，也不要挑不出来。
     """
     scene_tags = {tag.lower() for tag in getattr(scene, "tags", [])}
     line_tags = {tag.lower() for tag in getattr(line, "tags", [])}
     wanted = scene_tags | line_tags
 
+    recent_set = {key for key in recent}
     scored: List[Tuple[float, Piece, float]] = []
     for piece in index.pieces:
         if piece.dur <= 0.05:
@@ -525,8 +540,11 @@ def _pick_piece(index: MaterialIndex, scene: Any, line: Any, needed: float,
         score -= 0.35 * abs(piece.dur - needed)
         if speed != 1.0:
             score -= 1.2
-        if prev_key is not None and (piece.file, piece.start) == prev_key:
+        key = (piece.file, piece.start)
+        if prev_key is not None and key == prev_key:
             score -= 12.0                      # 只是惩罚；真正的兜底在下面
+        elif key in recent_set:
+            score -= 6.0                       # 窗口内换着用同一段，也算重样
         scored.append((score, piece, speed))
 
     if not scored:
@@ -534,8 +552,18 @@ def _pick_piece(index: MaterialIndex, scene: Any, line: Any, needed: float,
 
     scored.sort(key=lambda item: item[0], reverse=True)
     best_score, best, best_speed = scored[0]
-    if prev_key is not None and (best.file, best.start) == prev_key and len(scored) > 1:
-        best_score, best, best_speed = scored[1]
+    best_key = (best.file, best.start)
+    if len(scored) > 1 and (best_key == prev_key or best_key in recent_set):
+        for candidate in scored[1:]:
+            key = (candidate[1].file, candidate[1].start)
+            if key == prev_key or key in recent_set:
+                continue
+            best_score, best, best_speed = candidate
+            break
+        else:
+            # 候选全都在窗口里：只保「不相邻」这条底线。
+            if prev_key is not None and (scored[0][1].file, scored[0][1].start) == prev_key:
+                best_score, best, best_speed = scored[1]
 
     if wanted and not (wanted & {t.lower() for t in best.tags}):
         report.warnings.append(

@@ -64,6 +64,11 @@ cutwright story screenplay.json --index materials.json --min-shot 0.8 --max-shot
 
 ## 四、素材怎么命名（这是最省事的一步）
 
+排片会避开最近 3 镜用过的素材（`StoryOptions.recent_window`，0 表示只避开相邻那一镜）。
+A/B/A/B 换着用也算重样——观众记住的是脸和背景，不是文件名。素材池比窗口还小时
+（例如只有 2 段却要排 8 镜），它会退化成「只保证相邻不同源」，不会排不出来。
+
+
 `index` 从文件名里抽标签，规则是：按 `_`、`-`、空格切开，丢掉纯数字与 `takeN`，全小写。
 
 | 文件名 | 抽到的标签 |

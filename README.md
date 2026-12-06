@@ -364,7 +364,7 @@ CUTWRIGHT_MODEL_LEVEL=basic cutwright capability   # 宿主脚本直接传
 python -m unittest discover -s tests -t .
 ```
 
-449 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
+452 个用例，零依赖，`git clone` 完就能跑。真渲染的用例会检测 ffmpeg，没有就 skip
 而不是 fail——CI 上的 `windows-latest` 有 ffmpeg，本地没装的开发者也不该被卡住。
 
 除了单测，还有一层「在坏掉的机器上跑」的压测：
